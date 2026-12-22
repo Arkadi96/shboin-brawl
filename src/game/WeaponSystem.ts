@@ -1,0 +1,427 @@
+import Matter from 'matter-js';
+import {
+  MAX_FLIGHT_DURATION_MS,
+  PROJECTILE_FOG_REVEAL_RADIUS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from '../config/constants';
+import { WEAPONS, type WeaponConfig } from '../config/weapons';
+import type { Arena, CoverBlock } from './Arena';
+import type { Camera } from './Camera';
+import type { FogOfWar } from './FogOfWar';
+import type { RagdollFighter } from './RagdollFighter';
+import type { FighterMeta, FloatingText, Particle, Side, WeaponId } from './types';
+
+export interface ActiveProjectile {
+  id: number;
+  body: Matter.Body;
+  config: WeaponConfig;
+  owner: Side;
+  elapsedMs: number;
+  stuck: boolean;
+  fuseRemainingMs: number;
+  trail: Array<{ x: number; y: number }>;
+  removed: boolean;
+}
+
+export interface WeaponSystemCallbacks {
+  onSpawnParticles: (particles: Particle[]) => void;
+  onSpawnFloatingText: (text: FloatingText) => void;
+  onDamageDealt: (attacker: Side, amount: number) => void;
+}
+
+export class WeaponSystem {
+  private readonly engine: Matter.Engine;
+  private readonly arena: Arena;
+  private readonly fog: FogOfWar;
+  private readonly camera: Camera;
+  private readonly fighters: Record<Side, RagdollFighter>;
+  private readonly callbacks: WeaponSystemCallbacks;
+
+  public projectiles: ActiveProjectile[] = [];
+  private nextProjId = 1;
+
+  constructor(
+    engine: Matter.Engine,
+    arena: Arena,
+    fog: FogOfWar,
+    camera: Camera,
+    fighters: Record<Side, RagdollFighter>,
+    callbacks: WeaponSystemCallbacks
+  ) {
+    this.engine = engine;
+    this.arena = arena;
+    this.fog = fog;
+    this.camera = camera;
+    this.fighters = fighters;
+    this.callbacks = callbacks;
+
+    Matter.Events.on(this.engine, 'collisionStart', (event) => {
+      this.handleCollisions(event.pairs);
+    });
+  }
+
+  public get hasActiveProjectiles(): boolean {
+    return this.projectiles.length > 0;
+  }
+
+  public getLeadProjectilePosition(): { x: number; y: number } | null {
+    if (this.projectiles.length === 0) return null;
+    const p = this.projectiles[0];
+    return { x: p.body.position.x, y: p.body.position.y };
+  }
+
+  public fire(
+    owner: Side,
+    weaponId: WeaponId,
+    origin: { x: number; y: number },
+    angle: number,
+    power: number
+  ): void {
+    const cfg = WEAPONS[weaponId];
+    const clampedPower = Math.max(0.25, Math.min(1, power));
+    const speed = cfg.speed * clampedPower;
+
+    for (let i = 0; i < cfg.pellets; i++) {
+      const spreadOffset =
+        cfg.pellets > 1
+          ? (i / (cfg.pellets - 1) - 0.5) * cfg.spreadRad + (Math.random() - 0.5) * 0.04
+          : 0;
+      const shotAngle = angle + spreadOffset;
+
+      const body = Matter.Bodies.circle(origin.x, origin.y, cfg.radius, {
+        density: 0.004,
+        friction: 0.4,
+        frictionAir: cfg.id === 'gun' ? 0.002 : 0.005,
+        restitution: cfg.restitution,
+        collisionFilter: {
+          group: owner === 'player' ? -1 : -2,
+        },
+        label: 'projectile',
+      });
+
+      const proj: ActiveProjectile = {
+        id: this.nextProjId++,
+        body,
+        config: cfg,
+        owner,
+        elapsedMs: 0,
+        stuck: false,
+        fuseRemainingMs: cfg.fuseMs,
+        trail: [],
+        removed: false,
+      };
+
+      body.plugin = { projectile: proj };
+      Matter.Body.setVelocity(body, {
+        x: Math.cos(shotAngle) * speed,
+        y: Math.sin(shotAngle) * speed,
+      });
+
+      this.projectiles.push(proj);
+      Matter.World.add(this.engine.world, body);
+    }
+  }
+
+  public applyProjectileGravity(): void {
+    const gy = this.engine.gravity.y * this.engine.gravity.scale;
+    for (const p of this.projectiles) {
+      if (p.removed || p.stuck) continue;
+      // Adjust default Matter.js gravity (1.0) to weapon's gravityScale
+      const deltaG = p.config.gravityScale - 1;
+      if (deltaG !== 0) {
+        Matter.Body.applyForce(p.body, p.body.position, {
+          x: 0,
+          y: p.body.mass * gy * deltaG,
+        });
+      }
+    }
+  }
+
+  public update(dtMs: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (p.removed) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      p.elapsedMs += dtMs;
+
+      // Record trail
+      if (!p.stuck) {
+        p.trail.push({ x: p.body.position.x, y: p.body.position.y });
+        if (p.trail.length > 14) {
+          p.trail.shift();
+        }
+      }
+
+      // Continuous fog reveal along projectile path
+      this.fog.revealCircle(p.body.position.x, p.body.position.y, PROJECTILE_FOG_REVEAL_RADIUS);
+
+      // Fuse countdown for F1 (always ticking) and C4 (ticks once stuck)
+      if (p.config.isExplosive) {
+        if (!p.config.isSticky || p.stuck) {
+          p.fuseRemainingMs -= dtMs;
+          if (p.fuseRemainingMs <= 0) {
+            this.explode(p);
+            this.projectiles.splice(i, 1);
+            continue;
+          }
+        }
+      }
+
+      // Out-of-bounds or safety flight timeout
+      const pos = p.body.position;
+      if (
+        pos.x < -200 ||
+        pos.x > WORLD_WIDTH + 200 ||
+        pos.y > WORLD_HEIGHT + 200 ||
+        p.elapsedMs >= MAX_FLIGHT_DURATION_MS
+      ) {
+        if (p.config.isExplosive) {
+          this.explode(p);
+        } else {
+          this.removeProjectileBody(p);
+        }
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private handleCollisions(pairs: Matter.Pair[]): void {
+    for (const pair of pairs) {
+      const projA = pair.bodyA.plugin?.projectile as ActiveProjectile | undefined;
+      const projB = pair.bodyB.plugin?.projectile as ActiveProjectile | undefined;
+
+      if (projA && !projA.removed) {
+        this.onProjectileHit(projA, pair.bodyB);
+      } else if (projB && !projB.removed) {
+        this.onProjectileHit(projB, pair.bodyA);
+      }
+    }
+  }
+
+  private onProjectileHit(proj: ActiveProjectile, other: Matter.Body): void {
+    // Ignore projectile-to-projectile hits
+    if (other.plugin?.projectile) return;
+
+    const fighterMeta = other.plugin?.fighter as FighterMeta | undefined;
+    if (fighterMeta && fighterMeta.side === proj.owner) {
+      return;
+    }
+
+    // Sticky C4 sticks on first valid impact
+    if (proj.config.isSticky) {
+      if (!proj.stuck) {
+        proj.stuck = true;
+        Matter.Body.setVelocity(proj.body, { x: 0, y: 0 });
+        Matter.Body.setAngularVelocity(proj.body, 0);
+        Matter.Body.setStatic(proj.body, true);
+      }
+      return;
+    }
+
+    // F1 Grenade bounces until fuse expires
+    if (proj.config.isExplosive) {
+      return;
+    }
+
+    // Direct projectile (arbalet, gun, shotgun)
+    const pos = proj.body.position;
+    this.fog.revealCircle(pos.x, pos.y, proj.config.fogRevealRadius);
+
+    if (fighterMeta) {
+      const victim = this.fighters[fighterMeta.side];
+      const vel = proj.body.velocity;
+      const len = Math.hypot(vel.x, vel.y) || 1;
+      const impulse = {
+        x: (vel.x / len) * proj.config.knockback,
+        y: (vel.y / len) * proj.config.knockback - 0.015,
+      };
+      const base =
+        fighterMeta.part === 'head'
+          ? proj.config.baseDamage * (proj.config.headshotBonus / 1.75)
+          : proj.config.baseDamage;
+      const dealt = victim.applyHit(fighterMeta.part, base, impulse);
+      this.callbacks.onDamageDealt(proj.owner, dealt);
+
+      this.callbacks.onSpawnFloatingText({
+        x: pos.x,
+        y: pos.y - 18,
+        vy: -1.1,
+        text: fighterMeta.part === 'head' ? `HEADSHOT -${dealt}` : `-${dealt}`,
+        color: fighterMeta.part === 'head' ? '#fbbf24' : '#f87171',
+        lifeMs: 950,
+        maxLifeMs: 950,
+        scale: fighterMeta.part === 'head' ? 1.25 : 1,
+      });
+
+      this.spawnImpactSparks(pos.x, pos.y, '#ef4444', 7);
+    } else if (other.plugin?.block) {
+      const block = other.plugin.block as CoverBlock;
+      this.arena.damageBlock(block, proj.config.blockDamage);
+      this.spawnImpactSparks(pos.x, pos.y, proj.config.color, 5);
+    } else {
+      this.spawnImpactSparks(pos.x, pos.y, '#94a3b8', 5);
+    }
+
+    this.removeProjectileBody(proj);
+  }
+
+  private explode(proj: ActiveProjectile): void {
+    const pos = proj.body.position;
+    const radius = proj.config.blastRadius;
+
+    this.fog.revealCircle(pos.x, pos.y, proj.config.fogRevealRadius);
+    this.camera.triggerShake(proj.config.id === 'c4' ? 11 : 8, 280);
+
+    // Explosion particles
+    const burst: Particle[] = [];
+    for (let i = 0; i < 24; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 2 + Math.random() * 6.5;
+      burst.push({
+        x: pos.x,
+        y: pos.y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 1.5,
+        radius: 4 + Math.random() * 7,
+        color: i % 3 === 0 ? '#fde047' : i % 3 === 1 ? '#fb923c' : '#ef4444',
+        alpha: 1,
+        lifeMs: 400 + Math.random() * 350,
+        maxLifeMs: 750,
+        gravity: 0.08,
+      });
+    }
+    this.callbacks.onSpawnParticles(burst);
+
+    // Radial damage to fighters
+    for (const side of ['player', 'ai'] as const) {
+      const fighter = this.fighters[side];
+      const dist = Math.hypot(fighter.x - pos.x, fighter.y - pos.y);
+      if (dist <= radius) {
+        const falloff = Math.max(0.25, 1 - dist / radius);
+        const dx = fighter.x - pos.x;
+        const dy = fighter.y - pos.y - 18;
+        const norm = Math.hypot(dx, dy) || 1;
+        const impulse = {
+          x: (dx / norm) * proj.config.knockback * falloff,
+          y: (dy / norm) * proj.config.knockback * falloff,
+        };
+        const dealt = fighter.applyHit('torso', proj.config.baseDamage * falloff, impulse);
+        if (side !== proj.owner) {
+          this.callbacks.onDamageDealt(proj.owner, dealt);
+        } else {
+          this.callbacks.onDamageDealt(proj.owner === 'player' ? 'ai' : 'player', dealt);
+        }
+        this.callbacks.onSpawnFloatingText({
+          x: fighter.x,
+          y: fighter.y - 42,
+          vy: -1.2,
+          text: `BOOM -${dealt}`,
+          color: '#fb923c',
+          lifeMs: 1100,
+          maxLifeMs: 1100,
+          scale: 1.2,
+        });
+      }
+    }
+
+    // Radial damage to blocks (copy array since damageBlock may remove blocks)
+    const snapshot = [...this.arena.blocks];
+    for (const block of snapshot) {
+      const dist = Math.hypot(block.body.position.x - pos.x, block.body.position.y - pos.y);
+      if (dist <= radius) {
+        const falloff = Math.max(0.3, 1 - dist / radius);
+        this.arena.damageBlock(block, proj.config.blockDamage * falloff);
+      }
+    }
+
+    this.removeProjectileBody(proj);
+  }
+
+  private spawnImpactSparks(x: number, y: number, color: string, count: number): void {
+    const sparks: Particle[] = [];
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 1.5 + Math.random() * 3.5;
+      sparks.push({
+        x,
+        y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 1,
+        radius: 2 + Math.random() * 2.5,
+        color,
+        alpha: 1,
+        lifeMs: 250 + Math.random() * 180,
+        maxLifeMs: 430,
+        gravity: 0.14,
+      });
+    }
+    this.callbacks.onSpawnParticles(sparks);
+  }
+
+  private removeProjectileBody(proj: ActiveProjectile): void {
+    if (proj.removed) return;
+    proj.removed = true;
+    Matter.World.remove(this.engine.world, proj.body);
+  }
+
+  public clearAll(): void {
+    for (const p of this.projectiles) {
+      if (!p.removed) {
+        p.removed = true;
+        Matter.World.remove(this.engine.world, p.body);
+      }
+    }
+    this.projectiles = [];
+  }
+
+  public render(ctx: CanvasRenderingContext2D): void {
+    for (const p of this.projectiles) {
+      // Trail
+      if (p.trail.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = p.config.color;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.45;
+        ctx.beginPath();
+        p.trail.forEach((pt, idx) => {
+          if (idx === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Body
+      ctx.save();
+      ctx.translate(p.body.position.x, p.body.position.y);
+      ctx.rotate(p.body.angle);
+      ctx.fillStyle = p.config.color;
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.5;
+
+      if (p.config.id === 'arbalet') {
+        const velAngle = Math.atan2(p.body.velocity.y, p.body.velocity.x);
+        ctx.rotate(velAngle - p.body.angle);
+        ctx.fillRect(-10, -2, 20, 4);
+      } else if (p.config.id === 'c4') {
+        ctx.fillRect(-8, -6, 16, 12);
+        // Blinking LED
+        const blink = Math.floor(p.elapsedMs / 150) % 2 === 0;
+        ctx.fillStyle = blink ? '#fde047' : '#991b1b';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.config.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+}
