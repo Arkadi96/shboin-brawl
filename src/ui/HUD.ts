@@ -6,9 +6,10 @@ import type { GameHudState } from '../game/types';
 export class HUD {
   private readonly root: HTMLElement;
   private readonly engine: GameEngine;
+  private readonly onOpenMenu: () => void;
   private lastLayoutKey = '';
 
-  // Dynamic elements updated in-place to avoid breaking active touch holds
+  // Dynamic elements updated in-place
   private playerHpText: HTMLElement | null = null;
   private playerHpFill: HTMLElement | null = null;
   private playerDmgText: HTMLElement | null = null;
@@ -18,24 +19,31 @@ export class HUD {
   private bannerTitle: HTMLElement | null = null;
   private bannerSub: HTMLElement | null = null;
   private prepTimerEl: HTMLElement | null = null;
-  private staminaEl: HTMLElement | null = null;
+  private minimapWrap: HTMLElement | null = null;
+  private minimapCollapseTimer: number | null = null;
+  private minimapScrubbing = false;
 
-  constructor(root: HTMLElement, engine: GameEngine) {
+  constructor(root: HTMLElement, engine: GameEngine, onOpenMenu: () => void) {
     this.root = root;
     this.engine = engine;
+    this.onOpenMenu = onOpenMenu;
+  }
+
+  public setVisible(visible: boolean): void {
+    this.root.style.display = visible ? 'flex' : 'none';
   }
 
   public update(state: GameHudState): void {
     const ammoKey = WEAPON_ORDER.map((w) => state.playerAmmo[w]).join(',');
     const layoutKey = [
       state.phase,
-      state.turnMode,
+      state.activeTool,
       state.turnNumber,
-      state.selectedBlock,
-      state.selectedWeapon,
-      state.overviewActive ? '1' : '0',
+      state.selectedBlock ?? '',
+      state.selectedWeapon ?? '',
       state.canUndoPrep ? '1' : '0',
       state.budget,
+      state.coins,
       ammoKey,
       state.winner ?? '',
     ].join('|');
@@ -53,7 +61,9 @@ export class HUD {
     if (this.playerHpFill) {
       this.playerHpFill.style.width = `${Math.max(0, (state.playerHp / state.playerMaxHp) * 100)}%`;
     }
-    if (this.playerDmgText) this.playerDmgText.textContent = `DMG: ${state.playerDamageDealt}`;
+    if (this.playerDmgText) {
+      this.playerDmgText.textContent = `🪙 ${state.coins} • DMG: ${state.playerDamageDealt}`;
+    }
 
     if (this.aiHpText) this.aiHpText.textContent = `${state.aiHp}/${state.aiMaxHp}`;
     if (this.aiHpFill) {
@@ -63,20 +73,21 @@ export class HUD {
 
     if (this.bannerTitle) this.bannerTitle.textContent = state.bannerText;
     if (this.bannerSub) {
-      this.bannerSub.textContent =
-        state.phase === 'PREP'
-          ? `Prep Phase • ${state.prepTimeRemaining}s`
-          : `Turn ${state.turnNumber}/${state.maxTurns}`;
+      if (state.phase === 'PREP') {
+        this.bannerSub.textContent = `Prep • ${state.prepTimeRemaining}s`;
+      } else if (state.phase === 'PLAYER_TURN') {
+        this.bannerSub.textContent = `Turn ${state.turnNumber} • ${state.turnTimeRemaining}s`;
+      } else {
+        this.bannerSub.textContent = `Turn ${state.turnNumber}`;
+      }
     }
     if (this.prepTimerEl) {
       this.prepTimerEl.textContent = `⏱ ${state.prepTimeRemaining}s • 💰 ${state.budget}`;
     }
-    if (this.staminaEl) {
-      this.staminaEl.textContent = `Stamina: ${state.moveStamina}/${state.maxMoveStamina}`;
-    }
   }
 
   private rebuild(state: GameHudState): void {
+    const wasMinimapExpanded = this.minimapWrap?.classList.contains('expanded') ?? false;
     this.root.innerHTML = '';
 
     // TOP BAR
@@ -101,10 +112,10 @@ export class HUD {
     const rightGroup = document.createElement('div');
     rightGroup.className = 'top-right-group';
 
-    const mapBtn = document.createElement('button');
-    mapBtn.className = `btn ${state.overviewActive ? 'active' : ''}`;
-    mapBtn.textContent = state.overviewActive ? 'Focus' : 'Map';
-    mapBtn.addEventListener('click', () => this.engine.toggleOverview());
+    const menuBtn = document.createElement('button');
+    menuBtn.className = 'btn';
+    menuBtn.textContent = 'Menu';
+    menuBtn.addEventListener('click', () => this.onOpenMenu());
 
     const aiCard = document.createElement('div');
     aiCard.className = 'fighter-card ai';
@@ -114,11 +125,10 @@ export class HUD {
       <div class="dmg-stat" data-el="a-dmg"></div>
     `;
 
-    rightGroup.append(mapBtn, aiCard);
+    rightGroup.append(menuBtn, aiCard);
     top.append(playerCard, center, rightGroup);
     this.root.appendChild(top);
 
-    // Cache dynamic refs
     this.playerHpText = playerCard.querySelector('[data-el="p-hp"]');
     this.playerHpFill = playerCard.querySelector('[data-el="p-fill"]');
     this.playerDmgText = playerCard.querySelector('[data-el="p-dmg"]');
@@ -128,7 +138,10 @@ export class HUD {
     this.bannerTitle = center.querySelector('[data-el="b-title"]');
     this.bannerSub = center.querySelector('[data-el="b-sub"]');
 
-    // BOTTOM BAR
+    // BOTTOM ROW (Controls + Collapsible Mini-Map)
+    const bottomRow = document.createElement('div');
+    bottomRow.className = 'hud-bottom-row';
+
     const bottom = document.createElement('div');
     bottom.className = 'hud-bottom';
 
@@ -165,144 +178,167 @@ export class HUD {
 
       actionsGroup.append(undoBtn, startBtn);
       bottom.append(blocksGroup, timerPill, actionsGroup);
-      this.root.appendChild(bottom);
-      return;
-    }
+    } else if (state.phase === 'PLAYER_TURN') {
+      // Two categories: Build and Shoot (deselecting returns to Free Swipe Move/Jump)
+      const buildGroup = document.createElement('div');
+      buildGroup.className = 'btn-group';
+      const buildLabel = document.createElement('span');
+      buildLabel.className = 'cat-label';
+      buildLabel.textContent = `Build (💰${state.budget})`;
+      buildGroup.appendChild(buildLabel);
 
-    if (state.phase === 'PLAYER_TURN') {
-      const modeTabs = document.createElement('div');
-      modeTabs.className = 'btn-group';
-
-      const modes: Array<{ id: 'ATTACK' | 'MOVE' | 'BUILD'; label: string }> = [
-        { id: 'ATTACK', label: 'Attack' },
-        { id: 'MOVE', label: 'Move' },
-        { id: 'BUILD', label: 'Build' },
-      ];
-      for (const m of modes) {
+      for (const bId of BLOCK_ORDER) {
+        const cfg = BLOCKS[bId];
         const btn = document.createElement('button');
-        btn.className = `btn ${state.turnMode === m.id ? 'active' : ''}`;
-        btn.textContent = m.label;
-        btn.addEventListener('click', () => this.engine.setTurnMode(m.id));
-        modeTabs.appendChild(btn);
+        btn.className = `btn compact ${state.selectedBlock === bId ? 'active' : ''}`;
+        btn.innerHTML = `${cfg.name} <span class="badge">${cfg.cost}</span>`;
+        btn.disabled = state.budget < cfg.cost;
+        btn.addEventListener('click', () => this.engine.selectBlock(bId));
+        buildGroup.appendChild(btn);
       }
 
-      const detailGroup = document.createElement('div');
-      detailGroup.className = 'btn-group';
+      const shootGroup = document.createElement('div');
+      shootGroup.className = 'btn-group';
+      const shootLabel = document.createElement('span');
+      shootLabel.className = 'cat-label';
+      shootLabel.textContent = 'Shoot';
+      shootGroup.appendChild(shootLabel);
 
-      if (state.turnMode === 'ATTACK') {
-        for (const wId of WEAPON_ORDER) {
-          const cfg = WEAPONS[wId];
-          const ammo = state.playerAmmo[wId];
-          const btn = document.createElement('button');
-          btn.className = `btn ${state.selectedWeapon === wId ? 'active' : ''}`;
-          btn.disabled = ammo <= 0;
-          const ammoLabel = Number.isFinite(ammo) ? `${ammo}` : '∞';
-          btn.innerHTML = `${cfg.shortName} <span class="badge">${ammoLabel}</span>`;
-          btn.addEventListener('click', () => this.engine.selectWeapon(wId));
-          detailGroup.appendChild(btn);
-        }
-
-        const hint = document.createElement('span');
-        hint.className = 'hint-text';
-        hint.textContent = 'Drag back to aim & release';
-        bottom.append(modeTabs, detailGroup, hint);
-      } else if (state.turnMode === 'MOVE') {
-        const leftBtn = document.createElement('button');
-        leftBtn.className = 'btn';
-        leftBtn.textContent = '◀ Left';
-        leftBtn.addEventListener('pointerdown', (e) => {
-          e.preventDefault();
-          this.engine.setMoveDirection(-1);
-        });
-        leftBtn.addEventListener('pointerup', () => this.engine.setMoveDirection(0));
-        leftBtn.addEventListener('pointercancel', () => this.engine.setMoveDirection(0));
-        leftBtn.addEventListener('pointerleave', () => this.engine.setMoveDirection(0));
-
-        const rightBtn = document.createElement('button');
-        rightBtn.className = 'btn';
-        rightBtn.textContent = 'Right ▶';
-        rightBtn.addEventListener('pointerdown', (e) => {
-          e.preventDefault();
-          this.engine.setMoveDirection(1);
-        });
-        rightBtn.addEventListener('pointerup', () => this.engine.setMoveDirection(0));
-        rightBtn.addEventListener('pointercancel', () => this.engine.setMoveDirection(0));
-        rightBtn.addEventListener('pointerleave', () => this.engine.setMoveDirection(0));
-
-        const jumpBtn = document.createElement('button');
-        jumpBtn.className = 'btn warn';
-        jumpBtn.textContent = 'Jump';
-        jumpBtn.addEventListener('click', () => this.engine.triggerJump());
-
-        const stamina = document.createElement('span');
-        stamina.className = 'info-pill';
-        this.staminaEl = stamina;
-
-        const doneBtn = document.createElement('button');
-        doneBtn.className = 'btn primary';
-        doneBtn.textContent = 'Done';
-        doneBtn.addEventListener('click', () => this.engine.finishUtilityAction());
-
-        detailGroup.append(leftBtn, rightBtn, jumpBtn, stamina, doneBtn);
-        bottom.append(modeTabs, detailGroup);
-      } else {
-        // BUILD mode
-        for (const bId of BLOCK_ORDER) {
-          const cfg = BLOCKS[bId];
-          const btn = document.createElement('button');
-          btn.className = `btn ${state.selectedBlock === bId ? 'active' : ''}`;
-          btn.innerHTML = `${cfg.name} <span class="badge">${cfg.cost}</span>`;
-          btn.disabled = state.budget < cfg.cost;
-          btn.addEventListener('click', () => this.engine.selectBlock(bId));
-          detailGroup.appendChild(btn);
-        }
-
-        const budgetEl = document.createElement('span');
-        budgetEl.className = 'info-pill';
-        budgetEl.textContent = `💰 ${state.budget}`;
-
-        const doneBtn = document.createElement('button');
-        doneBtn.className = 'btn primary';
-        doneBtn.textContent = 'Done';
-        doneBtn.addEventListener('click', () => this.engine.finishUtilityAction());
-
-        detailGroup.append(budgetEl, doneBtn);
-        bottom.append(modeTabs, detailGroup);
+      for (const wId of WEAPON_ORDER) {
+        const cfg = WEAPONS[wId];
+        const ammo = state.playerAmmo[wId];
+        const btn = document.createElement('button');
+        btn.className = `btn compact ${state.selectedWeapon === wId ? 'active' : ''}`;
+        btn.disabled = ammo <= 0;
+        const ammoLabel = Number.isFinite(ammo) ? `${ammo}` : '∞';
+        btn.innerHTML = `${cfg.shortName} <span class="badge">${ammoLabel}</span>`;
+        btn.addEventListener('click', () => this.engine.selectWeapon(wId));
+        shootGroup.appendChild(btn);
       }
 
-      this.root.appendChild(bottom);
-      return;
-    }
+      const hint = document.createElement('span');
+      hint.className = 'hint-text';
+      hint.textContent =
+        state.activeTool === 'SHOOT'
+          ? 'Drag back to shoot'
+          : state.activeTool === 'BUILD'
+            ? 'Tap zone to place'
+            : 'Swipe L/R move • Up jump';
 
-    if (state.phase === 'PROJECTILE_FLIGHT' || state.phase === 'AI_TURN') {
+      const endBtn = document.createElement('button');
+      endBtn.className = 'btn warn compact';
+      endBtn.textContent = 'End';
+      endBtn.addEventListener('click', () => this.engine.endPlayerTurn());
+
+      bottom.append(buildGroup, shootGroup, hint, endBtn);
+    } else if (state.phase === 'PROJECTILE_FLIGHT' || state.phase === 'AI_TURN') {
       const waitMsg = document.createElement('div');
       waitMsg.className = 'info-pill';
       waitMsg.textContent =
-        state.phase === 'AI_TURN' ? 'Enemy is planning their move...' : 'Projectile in flight...';
+        state.phase === 'AI_TURN' ? 'Enemy is moving & aiming...' : 'Projectile in flight...';
       bottom.appendChild(waitMsg);
-      this.root.appendChild(bottom);
-      return;
     }
+
+    // Collapsible Mini-Map widget on the bottom right
+    const minimapWrap = this.createMinimapWidget(wasMinimapExpanded);
+    bottomRow.append(bottom, minimapWrap);
+    this.root.appendChild(bottomRow);
 
     if (state.phase === 'GAME_OVER') {
       const overlay = document.createElement('div');
       overlay.className = 'gameover-overlay';
       const title =
         state.winner === 'player' ? 'VICTORY!' : state.winner === 'ai' ? 'DEFEAT' : 'DRAW';
+      const deltaStr =
+        state.coinDelta > 0
+          ? `+${state.coinDelta} 🪙`
+          : state.coinDelta < 0
+            ? `${state.coinDelta} 🪙`
+            : '0 🪙';
       overlay.innerHTML = `
         <div class="gameover-card">
           <h1>${title}</h1>
           <p>${state.winReason}</p>
           <div class="gameover-stats">
             <div><strong>You</strong><br/>HP: ${state.playerHp}<br/>DMG: ${state.playerDamageDealt}</div>
+            <div><strong>Coins</strong><br/>${deltaStr}<br/>Total: ${state.coins}</div>
             <div><strong>Enemy</strong><br/>HP: ${state.aiHp}<br/>DMG: ${state.aiDamageDealt}</div>
           </div>
-          <button class="btn primary" data-el="play-again">Play Again</button>
+          <div class="btn-group" style="justify-content:center">
+            <button class="btn primary" data-el="play-again">Play Again</button>
+            <button class="btn" data-el="main-menu">Main Menu</button>
+          </div>
         </div>
       `;
-      const playAgainBtn = overlay.querySelector('[data-el="play-again"]');
-      playAgainBtn?.addEventListener('click', () => this.engine.initMatch());
+      overlay.querySelector('[data-el="play-again"]')?.addEventListener('click', () => {
+        this.engine.initMatch(false);
+      });
+      overlay.querySelector('[data-el="main-menu"]')?.addEventListener('click', () => {
+        this.onOpenMenu();
+      });
       this.root.appendChild(overlay);
     }
+  }
+
+  private createMinimapWidget(startExpanded: boolean): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = `minimap-wrap ${startExpanded ? 'expanded' : ''}`;
+    this.minimapWrap = wrap;
+
+    const tab = document.createElement('button');
+    tab.className = 'minimap-tab';
+    tab.textContent = '🗺 Map';
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'minimap-canvas';
+    canvas.width = 210;
+    canvas.height = 78;
+    this.engine.setMinimapCanvas(canvas);
+
+    const expandAndScheduleCollapse = () => {
+      wrap.classList.add('expanded');
+      if (this.minimapCollapseTimer !== null) {
+        window.clearTimeout(this.minimapCollapseTimer);
+      }
+      this.minimapCollapseTimer = window.setTimeout(() => {
+        if (!this.minimapScrubbing) {
+          wrap.classList.remove('expanded');
+        }
+      }, 2500);
+    };
+
+    wrap.addEventListener('pointerenter', expandAndScheduleCollapse);
+    tab.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      expandAndScheduleCollapse();
+    });
+
+    const scrubAt = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const normX = (e.clientX - rect.left) / Math.max(1, rect.width);
+      this.engine.scrubCameraFromMinimap(normX);
+    };
+
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      this.minimapScrubbing = true;
+      expandAndScheduleCollapse();
+      scrubAt(e);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!this.minimapScrubbing) return;
+      expandAndScheduleCollapse();
+      scrubAt(e);
+    });
+    const endScrub = () => {
+      this.minimapScrubbing = false;
+      expandAndScheduleCollapse();
+    };
+    canvas.addEventListener('pointerup', endScrub);
+    canvas.addEventListener('pointercancel', endScrub);
+
+    wrap.append(tab, canvas);
+    return wrap;
   }
 }

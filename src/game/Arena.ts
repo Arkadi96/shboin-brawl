@@ -14,10 +14,17 @@ export interface CoverBlock {
   height: number;
 }
 
+export interface TerrainPoint {
+  x: number;
+  y: number;
+}
+
+const TERRAIN_STEP = 40;
+
 export class Arena {
   public readonly world: Matter.World;
-  public readonly ground: Matter.Body;
-  public readonly staticObstacles: Matter.Body[] = [];
+  public readonly terrainPoints: TerrainPoint[] = [];
+  public readonly terrainBodies: Matter.Body[] = [];
   public blocks: CoverBlock[] = [];
   private nextBlockId = 1;
   private onSpawnParticles: (particles: Particle[]) => void;
@@ -26,21 +33,82 @@ export class Arena {
     this.world = world;
     this.onSpawnParticles = onSpawnParticles;
 
-    // Ground
-    this.ground = Matter.Bodies.rectangle(
-      WORLD_WIDTH / 2,
-      GROUND_Y + 60,
-      WORLD_WIDTH + 200,
-      120,
-      {
-        isStatic: true,
-        friction: 0.9,
-        restitution: 0.1,
-        label: 'ground',
-      }
-    );
+    this.generateRandomTerrain();
+    this.buildTerrainPhysics();
+  }
 
-    // Side boundary walls
+  private generateRandomTerrain(): void {
+    // Randomize multi-frequency sine waves for unique hilly landscapes each match
+    const p1 = Math.random() * Math.PI * 2;
+    const p2 = Math.random() * Math.PI * 2;
+    const p3 = Math.random() * Math.PI * 2;
+    const a1 = 38 + Math.random() * 28;
+    const a2 = 18 + Math.random() * 18;
+    const a3 = 8 + Math.random() * 10;
+    const baseHeight = GROUND_Y - 45;
+
+    for (let x = -80; x <= WORLD_WIDTH + 80; x += TERRAIN_STEP) {
+      const n1 = Math.sin(x * 0.0028 + p1) * a1;
+      const n2 = Math.sin(x * 0.0068 + p2) * a2;
+      const n3 = Math.cos(x * 0.014 + p3) * a3;
+      // Extra central ridge boost for tactical cover in no-man's land
+      const centerDist = Math.abs(x - WORLD_WIDTH / 2);
+      const centerHill = Math.max(0, 1 - centerDist / 380) * -28;
+      const rawY = baseHeight + n1 + n2 + n3 + centerHill;
+      const y = Math.max(610, Math.min(795, rawY));
+      this.terrainPoints.push({ x, y });
+    }
+  }
+
+  public getTerrainHeight(x: number): number {
+    if (this.terrainPoints.length === 0) return GROUND_Y;
+    const first = this.terrainPoints[0];
+    const last = this.terrainPoints[this.terrainPoints.length - 1];
+    if (x <= first.x) return first.y;
+    if (x >= last.x) return last.y;
+
+    const idx = Math.floor((x - first.x) / TERRAIN_STEP);
+    const p0 = this.terrainPoints[Math.max(0, Math.min(this.terrainPoints.length - 2, idx))];
+    const p1 = this.terrainPoints[Math.max(1, Math.min(this.terrainPoints.length - 1, idx + 1))];
+    const t = (x - p0.x) / Math.max(1, p1.x - p0.x);
+    return p0.y + (p1.y - p0.y) * t;
+  }
+
+  private buildTerrainPhysics(): void {
+    const thickness = 220;
+    for (let i = 0; i < this.terrainPoints.length - 1; i++) {
+      const p0 = this.terrainPoints[i];
+      const p1 = this.terrainPoints[i + 1];
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const len = Math.hypot(dx, dy);
+      const angle = Math.atan2(dy, dx);
+
+      // Normal pointing downward into the earth
+      const nx = -dy / len;
+      const ny = dx / len;
+      const cx = (p0.x + p1.x) * 0.5 + nx * (thickness * 0.5);
+      const cy = (p0.y + p1.y) * 0.5 + ny * (thickness * 0.5);
+
+      const seg = Matter.Bodies.rectangle(cx, cy, len + 4, thickness, {
+        isStatic: true,
+        angle,
+        friction: 0.9,
+        frictionStatic: 1.0,
+        restitution: 0.08,
+        label: 'ground',
+      });
+      this.terrainBodies.push(seg);
+    }
+
+    // Safety bottom floor & side boundary walls
+    const bottomFloor = Matter.Bodies.rectangle(
+      WORLD_WIDTH / 2,
+      WORLD_HEIGHT + 160,
+      WORLD_WIDTH + 400,
+      120,
+      { isStatic: true, label: 'ground' }
+    );
     const leftWall = Matter.Bodies.rectangle(-40, WORLD_HEIGHT / 2, 80, WORLD_HEIGHT * 2, {
       isStatic: true,
       label: 'wall',
@@ -50,32 +118,11 @@ export class Arena {
       WORLD_HEIGHT / 2,
       80,
       WORLD_HEIGHT * 2,
-      {
-        isStatic: true,
-        label: 'wall',
-      }
+      { isStatic: true, label: 'wall' }
     );
 
-    // Subtle no-man's-land terrain rocks in the center
-    const centerRock1 = Matter.Bodies.polygon(1120, GROUND_Y - 20, 5, 34, {
-      isStatic: true,
-      friction: 0.8,
-      label: 'terrain',
-    });
-    const centerRock2 = Matter.Bodies.polygon(1290, GROUND_Y - 26, 6, 42, {
-      isStatic: true,
-      friction: 0.8,
-      label: 'terrain',
-    });
-
-    this.staticObstacles.push(centerRock1, centerRock2);
-
-    Matter.World.add(this.world, [
-      this.ground,
-      leftWall,
-      rightWall,
-      ...this.staticObstacles,
-    ]);
+    this.terrainBodies.push(bottomFloor, leftWall, rightWall);
+    Matter.World.add(this.world, this.terrainBodies);
   }
 
   public canPlaceBlock(
@@ -91,7 +138,9 @@ export class Arena {
     if (x - cfg.width / 2 < zone.minX || x + cfg.width / 2 > zone.maxX) {
       return false;
     }
-    if (y + cfg.height / 2 > GROUND_Y + 2 || y - cfg.height / 2 < 120) {
+
+    const groundAtX = this.getTerrainHeight(x);
+    if (y + cfg.height / 2 > groundAtX + 6 || y - cfg.height / 2 < 120) {
       return false;
     }
 
@@ -177,41 +226,50 @@ export class Arena {
   }
 
   public generateAIFort(aiX: number): void {
-    // Front stone shield wall
     const frontX = aiX - 95;
-    this.placeBlock('ai', frontX, GROUND_Y - 28, 'stone');
-    this.placeBlock('ai', frontX, GROUND_Y - 84, 'stone');
+    const frontY = this.getTerrainHeight(frontX);
+    this.placeBlock('ai', frontX, frontY - 28, 'stone');
+    this.placeBlock('ai', frontX, frontY - 84, 'stone');
 
-    // Sandbag bunker base
-    this.placeBlock('ai', frontX - 62, GROUND_Y - 18, 'sandbag');
-    this.placeBlock('ai', frontX - 62, GROUND_Y - 54, 'sandbag');
+    const sandX = frontX - 62;
+    const sandY = this.getTerrainHeight(sandX);
+    this.placeBlock('ai', sandX, sandY - 18, 'sandbag');
+    this.placeBlock('ai', sandX, sandY - 54, 'sandbag');
 
-    // Wood back/overhead cover
-    this.placeBlock('ai', aiX + 75, GROUND_Y - 23, 'wood');
-    this.placeBlock('ai', aiX + 75, GROUND_Y - 69, 'wood');
-    this.placeBlock('ai', aiX - 35, GROUND_Y - 135, 'wood');
+    const backX = aiX + 75;
+    const backY = this.getTerrainHeight(backX);
+    this.placeBlock('ai', backX, backY - 23, 'wood');
+    this.placeBlock('ai', backX, backY - 69, 'wood');
   }
 
   public render(ctx: CanvasRenderingContext2D, isVisible: (x: number, y: number) => boolean): void {
-    // Ground
-    ctx.fillStyle = '#2d3a2d';
-    ctx.fillRect(-100, GROUND_Y, WORLD_WIDTH + 200, WORLD_HEIGHT - GROUND_Y + 120);
-    ctx.fillStyle = '#476240';
-    ctx.fillRect(-100, GROUND_Y, WORLD_WIDTH + 200, 14);
+    // Curvy landscape polygon
+    if (this.terrainPoints.length > 1) {
+      const grad = ctx.createLinearGradient(0, 600, 0, WORLD_HEIGHT + 120);
+      grad.addColorStop(0, '#364d36');
+      grad.addColorStop(0.35, '#2a382b');
+      grad.addColorStop(1, '#1a231c');
 
-    // Center rocks
-    for (const obs of this.staticObstacles) {
       ctx.save();
-      ctx.fillStyle = '#535b63';
-      ctx.strokeStyle = '#2f353b';
-      ctx.lineWidth = 2;
+      ctx.fillStyle = grad;
       ctx.beginPath();
-      obs.vertices.forEach((v, i) => {
-        if (i === 0) ctx.moveTo(v.x, v.y);
-        else ctx.lineTo(v.x, v.y);
-      });
+      ctx.moveTo(this.terrainPoints[0].x, WORLD_HEIGHT + 140);
+      for (const pt of this.terrainPoints) {
+        ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.lineTo(this.terrainPoints[this.terrainPoints.length - 1].x, WORLD_HEIGHT + 140);
       ctx.closePath();
       ctx.fill();
+
+      // Grassy surface ridge
+      ctx.strokeStyle = '#5a824e';
+      ctx.lineWidth = 10;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      this.terrainPoints.forEach((pt, i) => {
+        if (i === 0) ctx.moveTo(pt.x, pt.y + 3);
+        else ctx.lineTo(pt.x, pt.y + 3);
+      });
       ctx.stroke();
       ctx.restore();
     }
@@ -237,7 +295,6 @@ export class Arena {
       ctx.fill();
       ctx.stroke();
 
-      // Subtle damage cracks
       if (hpRatio < 0.7) {
         ctx.strokeStyle = 'rgba(20, 20, 20, 0.55)';
         ctx.lineWidth = 1.5;

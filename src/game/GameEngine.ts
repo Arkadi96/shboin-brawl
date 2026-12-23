@@ -2,30 +2,28 @@ import Matter from 'matter-js';
 import { BLOCKS } from '../config/blocks';
 import {
   AI_ZONE,
-  GROUND_Y,
-  MAX_TURNS,
-  MOVE_STAMINA,
   PLAYER_ZONE,
   PREP_BUDGET,
   PREP_DURATION_SEC,
-  REINFORCE_BUDGET_BONUS,
+  TURN_BUDGET_BONUS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from '../config/constants';
 import { WEAPONS } from '../config/weapons';
-import { AIController } from './AIController';
+import { AIController, type AIDecision } from './AIController';
 import { Arena, type CoverBlock } from './Arena';
 import { Camera } from './Camera';
 import { FogOfWar } from './FogOfWar';
+import type { ProfileStore } from './ProfileStore';
 import { RagdollFighter } from './RagdollFighter';
 import type {
+  ActiveTool,
   BlockType,
   FloatingText,
   GameHudState,
   GamePhase,
   Particle,
   Side,
-  TurnActionMode,
   WeaponId,
 } from './types';
 import { WeaponSystem } from './WeaponSystem';
@@ -33,7 +31,11 @@ import { WeaponSystem } from './WeaponSystem';
 export class GameEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly profileStore: ProfileStore;
   private readonly onHudUpdate: (state: GameHudState) => void;
+
+  private minimapCanvas: HTMLCanvasElement | null = null;
+  private minimapCtx: CanvasRenderingContext2D | null = null;
 
   private engine!: Matter.Engine;
   private arena!: Arena;
@@ -44,17 +46,17 @@ export class GameEngine {
   private weapons!: WeaponSystem;
   private aiController = new AIController();
 
+  private paused = true;
   private phase: GamePhase = 'PREP';
-  private turnMode: TurnActionMode = 'ATTACK';
   private activeSide: Side = 'player';
   private turnNumber = 0;
 
   private prepTimeRemaining = PREP_DURATION_SEC;
+  private turnTimeRemaining = 20;
   private budget = PREP_BUDGET;
   private prepPlacedBlocks: CoverBlock[] = [];
-  private selectedBlock: BlockType = 'wood';
-  private selectedWeapon: WeaponId = 'arbalet';
-  private buildBonusUsedThisTurn = false;
+  private selectedBlock: BlockType | null = 'wood';
+  private selectedWeapon: WeaponId | null = null;
 
   private playerAmmo: Record<WeaponId, number> = {
     arbalet: Infinity,
@@ -64,39 +66,49 @@ export class GameEngine {
     c4: WEAPONS.c4.ammo,
   };
 
-  private moveStamina = MOVE_STAMINA;
-  private moveDir: -1 | 0 | 1 = 0;
-  private overviewActive = false;
   private bannerText = 'PREPARE YOUR FORT';
   private winner: Side | 'draw' | null = null;
   private winReason = '';
+  private coinDelta = 0;
 
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
 
-  // Slingshot aim state
-  private isDraggingAim = false;
+  // Pointer gesture state (used for both Slingshot Shoot and Swipe Move/Jump)
+  private isPointerDown = false;
   private dragStart = { x: 0, y: 0 };
   private dragCurrent = { x: 0, y: 0 };
   private aimPower = 0;
   private aimValid = false;
+  private moveDir: -1 | 0 | 1 = 0;
+  private jumpTriggeredInSwipe = false;
 
-  private aiTimerId: number | null = null;
+  // AI active turn state
+  private aiPlan: AIDecision | null = null;
+  private aiActionTimerMs = 0;
+  private aiMoving = false;
+  private aiLastX = 0;
+
   private rafId = 0;
   private lastTime = 0;
   private lastHudPush = 0;
   private postFlightSide: Side = 'player';
 
-  constructor(canvas: HTMLCanvasElement, onHudUpdate: (state: GameHudState) => void) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    profileStore: ProfileStore,
+    onHudUpdate: (state: GameHudState) => void
+  ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new Error('Could not initialize 2D canvas context');
     }
     this.ctx = ctx;
+    this.profileStore = profileStore;
     this.onHudUpdate = onHudUpdate;
 
-    this.initMatch();
+    this.initMatch(true);
     this.bindInput();
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
@@ -105,12 +117,26 @@ export class GameEngine {
     this.rafId = requestAnimationFrame(this.loop);
   }
 
-  public initMatch(): void {
-    if (this.aiTimerId !== null) {
-      window.clearTimeout(this.aiTimerId);
-      this.aiTimerId = null;
-    }
+  public setMinimapCanvas(canvas: HTMLCanvasElement | null): void {
+    this.minimapCanvas = canvas;
+    this.minimapCtx = canvas ? canvas.getContext('2d') : null;
+  }
 
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) {
+      this.syncPlayerSkins();
+    }
+  }
+
+  public syncPlayerSkins(): void {
+    if (this.player) {
+      this.player.equippedSkins = { ...this.profileStore.getProfile().equipped };
+    }
+  }
+
+  public initMatch(startPaused = false): void {
+    this.paused = startPaused;
     this.engine = Matter.Engine.create({
       gravity: { x: 0, y: 1, scale: 0.001 },
     });
@@ -124,8 +150,12 @@ export class GameEngine {
     this.camera.setViewport(this.canvas.clientWidth || 800, this.canvas.clientHeight || 450);
 
     this.arena = new Arena(this.engine.world, (p) => this.particles.push(...p));
-    this.player = new RagdollFighter('player', PLAYER_ZONE.spawnX);
-    this.ai = new RagdollFighter('ai', AI_ZONE.spawnX);
+    const playerGroundY = this.arena.getTerrainHeight(PLAYER_ZONE.spawnX);
+    const aiGroundY = this.arena.getTerrainHeight(AI_ZONE.spawnX);
+
+    this.player = new RagdollFighter('player', PLAYER_ZONE.spawnX, playerGroundY);
+    this.ai = new RagdollFighter('ai', AI_ZONE.spawnX, aiGroundY);
+    this.syncPlayerSkins();
 
     Matter.World.add(this.engine.world, [this.player.composite, this.ai.composite]);
     this.arena.generateAIFort(AI_ZONE.spawnX);
@@ -149,13 +179,13 @@ export class GameEngine {
     this.aiController.reset();
 
     this.phase = 'PREP';
-    this.turnMode = 'ATTACK';
+    this.activeSide = 'player';
     this.turnNumber = 0;
     this.prepTimeRemaining = PREP_DURATION_SEC;
+    this.turnTimeRemaining = this.profileStore.getProfile().settings.turnTimeSec;
     this.budget = PREP_BUDGET;
     this.selectedBlock = 'wood';
-    this.selectedWeapon = 'arbalet';
-    this.buildBonusUsedThisTurn = false;
+    this.selectedWeapon = null;
     this.playerAmmo = {
       arbalet: Infinity,
       gun: Infinity,
@@ -163,13 +193,15 @@ export class GameEngine {
       f1: WEAPONS.f1.ammo,
       c4: WEAPONS.c4.ammo,
     };
-    this.moveStamina = MOVE_STAMINA;
-    this.moveDir = 0;
-    this.overviewActive = false;
+
     this.bannerText = 'PREPARE YOUR FORT';
     this.winner = null;
     this.winReason = '';
-    this.isDraggingAim = false;
+    this.coinDelta = 0;
+    this.isPointerDown = false;
+    this.aimValid = false;
+    this.moveDir = 0;
+    this.aiPlan = null;
 
     this.camera.focusZone('player');
     this.pushHud(true);
@@ -178,22 +210,39 @@ export class GameEngine {
   public startBattleFromPrep(): void {
     if (this.phase !== 'PREP') return;
     this.turnNumber = 1;
+    this.selectedBlock = null;
+    this.selectedWeapon = null;
+
     const playerStarts = Math.random() < 0.5;
     if (playerStarts) {
-      this.beginPlayerTurn('COIN FLIP: YOU ATTACK FIRST!');
+      this.beginPlayerTurn('COIN FLIP: YOU GO FIRST!');
     } else {
-      this.beginAITurn('COIN FLIP: ENEMY ATTACKS FIRST!');
+      this.beginAITurn('COIN FLIP: ENEMY GOES FIRST!');
     }
   }
 
   public selectBlock(blockType: BlockType): void {
-    this.selectedBlock = blockType;
+    if (this.phase === 'PREP') {
+      this.selectedBlock = blockType;
+      this.pushHud(true);
+      return;
+    }
+    if (this.phase !== 'PLAYER_TURN') return;
+    this.selectedBlock = this.selectedBlock === blockType ? null : blockType;
+    this.selectedWeapon = null;
+    this.moveDir = 0;
+    this.isPointerDown = false;
     this.pushHud(true);
   }
 
   public selectWeapon(weaponId: WeaponId): void {
+    if (this.phase !== 'PLAYER_TURN') return;
     if (this.playerAmmo[weaponId] <= 0) return;
-    this.selectedWeapon = weaponId;
+
+    this.selectedWeapon = this.selectedWeapon === weaponId ? null : weaponId;
+    this.selectedBlock = null;
+    this.moveDir = 0;
+    this.isPointerDown = false;
     this.pushHud(true);
   }
 
@@ -205,66 +254,35 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  public setTurnMode(mode: TurnActionMode): void {
-    if (this.phase !== 'PLAYER_TURN') return;
-    this.turnMode = mode;
-    this.isDraggingAim = false;
-    this.moveDir = 0;
-
-    if (mode === 'BUILD' && !this.buildBonusUsedThisTurn) {
-      this.budget += REINFORCE_BUDGET_BONUS;
-      this.buildBonusUsedThisTurn = true;
-    }
-
-    if (mode === 'MOVE' || mode === 'BUILD') {
-      this.overviewActive = false;
-      this.camera.focusZone('player');
-    }
-    this.pushHud(true);
-  }
-
-  public setMoveDirection(dir: -1 | 0 | 1): void {
-    this.moveDir = dir;
-  }
-
-  public triggerJump(): void {
-    if (this.phase !== 'PLAYER_TURN' || this.turnMode !== 'MOVE') return;
-    if (this.moveStamina < 25) return;
-    if (this.player.jump()) {
-      this.moveStamina = Math.max(0, this.moveStamina - 25);
-      this.pushHud(true);
-    }
-  }
-
-  public finishUtilityAction(): void {
+  public endPlayerTurn(): void {
     if (this.phase !== 'PLAYER_TURN') return;
     this.moveDir = 0;
+    this.isPointerDown = false;
     this.advanceTurn('player');
   }
 
-  public toggleOverview(): void {
-    this.overviewActive = !this.overviewActive;
-    if (this.overviewActive) {
-      this.camera.overview();
-    } else if (this.phase === 'AI_TURN') {
-      this.camera.focusZone('ai');
-    } else {
-      this.camera.focusZone('player');
-    }
-    this.pushHud(true);
+  public scrubCameraFromMinimap(normX: number): void {
+    const clamped = Math.max(0, Math.min(1, normX));
+    this.camera.panToWorldX(clamped * WORLD_WIDTH, true);
+  }
+
+  private getActiveTool(): ActiveTool {
+    if (this.selectedWeapon) return 'SHOOT';
+    if (this.selectedBlock) return 'BUILD';
+    return 'MOVE';
   }
 
   private beginPlayerTurn(banner = 'YOUR TURN'): void {
     this.phase = 'PLAYER_TURN';
     this.activeSide = 'player';
-    this.turnMode = 'ATTACK';
-    this.moveStamina = MOVE_STAMINA;
-    this.buildBonusUsedThisTurn = false;
+    this.selectedBlock = null;
+    this.selectedWeapon = null;
     this.moveDir = 0;
+    this.isPointerDown = false;
+    this.budget += TURN_BUDGET_BONUS;
+    this.turnTimeRemaining = this.profileStore.getProfile().settings.turnTimeSec;
     this.bannerText = banner;
-    if (!this.overviewActive) {
-      this.camera.focusZone('player');
-    }
+    this.camera.focusZone('player');
     this.pushHud(true);
   }
 
@@ -272,55 +290,57 @@ export class GameEngine {
     this.phase = 'AI_TURN';
     this.activeSide = 'ai';
     this.moveDir = 0;
+    this.isPointerDown = false;
     this.bannerText = banner;
-    if (!this.overviewActive) {
-      this.camera.focusZone('ai');
-    }
+    this.camera.focusZone('ai');
+
+    this.aiPlan = this.aiController.planTurn(this.ai, this.player, this.arena, this.turnNumber);
+    this.aiMoving = this.aiPlan.moveTargetX !== null;
+    this.aiActionTimerMs = this.aiMoving ? 950 : 650;
+    this.aiLastX = this.ai.x;
+
     this.pushHud(true);
+  }
 
-    this.aiTimerId = window.setTimeout(() => {
-      this.aiTimerId = null;
-      if (this.phase !== 'AI_TURN') return;
+  private executeAIShot(): void {
+    if (!this.aiPlan) {
+      this.advanceTurn('ai');
+      return;
+    }
 
-      const decision = this.aiController.decide(this.ai, this.player, this.arena, this.turnNumber);
-      if (decision.type === 'REINFORCE') {
-        this.floatingTexts.push({
-          x: this.ai.x,
-          y: this.ai.y - 45,
-          vy: -0.9,
-          text: 'ENEMY REINFORCED',
-          color: '#93c5fd',
-          lifeMs: 1000,
-          maxLifeMs: 1000,
-          scale: 1,
-        });
-        this.advanceTurn('ai');
-        return;
-      }
+    if (this.aiPlan.type === 'REINFORCE') {
+      this.floatingTexts.push({
+        x: this.ai.x,
+        y: this.ai.y - 45,
+        vy: -0.9,
+        text: 'ENEMY REINFORCED',
+        color: '#93c5fd',
+        lifeMs: 1000,
+        maxLifeMs: 1000,
+        scale: 1,
+      });
+      this.advanceTurn('ai');
+      return;
+    }
 
-      const wId = decision.weaponId ?? 'arbalet';
-      const angle = decision.angle ?? Math.PI + 0.35;
-      const power = decision.power ?? 0.85;
+    // Recompute shot from AI's actual final position after moving
+    const shot = this.aiController.computeShot(this.ai.x, this.ai.y, this.player, this.turnNumber);
+    const wId = this.aiPlan.weaponId ?? shot.weaponId;
+    this.ai.setAimAngle(shot.angle);
+    this.aiController.consumeAmmo(wId);
 
-      this.ai.setAimAngle(angle);
-      this.aiController.consumeAmmo(wId);
-      const origin = this.ai.getWeaponOrigin();
-      this.weapons.fire('ai', wId, origin, angle, power);
+    const origin = this.ai.getWeaponOrigin();
+    this.weapons.fire('ai', wId, origin, shot.angle, shot.power);
 
-      this.phase = 'PROJECTILE_FLIGHT';
-      this.postFlightSide = 'ai';
-      this.bannerText = `ENEMY FIRED ${WEAPONS[wId].shortName.toUpperCase()}`;
-      this.pushHud(true);
-    }, 850);
+    this.phase = 'PROJECTILE_FLIGHT';
+    this.postFlightSide = 'ai';
+    this.bannerText = `ENEMY FIRED ${WEAPONS[wId].shortName.toUpperCase()}`;
+    this.aiPlan = null;
+    this.pushHud(true);
   }
 
   private advanceTurn(justActed: Side): void {
     if (this.checkGameOver()) return;
-
-    if (this.turnNumber >= MAX_TURNS) {
-      this.resolveMatchByScore();
-      return;
-    }
 
     this.turnNumber += 1;
     if (justActed === 'player') {
@@ -332,55 +352,26 @@ export class GameEngine {
 
   private checkGameOver(): boolean {
     if (!this.player.isAlive && !this.ai.isAlive) {
-      this.phase = 'GAME_OVER';
-      this.winner = 'draw';
-      this.winReason = 'Double knockout!';
-      this.bannerText = 'DRAW!';
-      this.pushHud(true);
+      this.finishMatch('draw', 'Double knockout!');
       return true;
     }
     if (!this.ai.isAlive) {
-      this.phase = 'GAME_OVER';
-      this.winner = 'player';
-      this.winReason = 'Enemy eliminated!';
-      this.bannerText = 'VICTORY!';
-      this.pushHud(true);
+      this.finishMatch('player', 'Enemy eliminated!');
       return true;
     }
     if (!this.player.isAlive) {
-      this.phase = 'GAME_OVER';
-      this.winner = 'ai';
-      this.winReason = 'You were eliminated!';
-      this.bannerText = 'DEFEAT!';
-      this.pushHud(true);
+      this.finishMatch('ai', 'You were eliminated!');
       return true;
     }
     return false;
   }
 
-  private resolveMatchByScore(): void {
+  private finishMatch(winner: Side | 'draw', reason: string): void {
     this.phase = 'GAME_OVER';
-    if (this.player.damageDealt > this.ai.damageDealt) {
-      this.winner = 'player';
-      this.winReason = `Most damage dealt (${this.player.damageDealt} vs ${this.ai.damageDealt})`;
-      this.bannerText = 'VICTORY!';
-    } else if (this.ai.damageDealt > this.player.damageDealt) {
-      this.winner = 'ai';
-      this.winReason = `Enemy dealt more damage (${this.ai.damageDealt} vs ${this.player.damageDealt})`;
-      this.bannerText = 'DEFEAT!';
-    } else if (this.player.hp > this.ai.hp) {
-      this.winner = 'player';
-      this.winReason = `Higher remaining HP (${this.player.hp} vs ${this.ai.hp})`;
-      this.bannerText = 'VICTORY!';
-    } else if (this.ai.hp > this.player.hp) {
-      this.winner = 'ai';
-      this.winReason = `Enemy had higher HP (${this.ai.hp} vs ${this.player.hp})`;
-      this.bannerText = 'DEFEAT!';
-    } else {
-      this.winner = 'draw';
-      this.winReason = 'Equal damage and HP after max turns.';
-      this.bannerText = 'DRAW!';
-    }
+    this.winner = winner;
+    this.winReason = reason;
+    this.bannerText = winner === 'player' ? 'VICTORY!' : winner === 'ai' ? 'DEFEAT!' : 'DRAW!';
+    this.coinDelta = this.profileStore.recordMatchResult(winner);
     this.pushHud(true);
   }
 
@@ -394,46 +385,70 @@ export class GameEngine {
     };
 
     this.canvas.addEventListener('pointerdown', (e) => {
+      if (this.paused) return;
       const pos = getCanvasPos(e);
 
-      if (this.phase === 'PREP' || (this.phase === 'PLAYER_TURN' && this.turnMode === 'BUILD')) {
+      // PREP or BUILD mode: tap to place block
+      if (
+        (this.phase === 'PREP' && this.selectedBlock) ||
+        (this.phase === 'PLAYER_TURN' && this.selectedBlock)
+      ) {
         const world = this.camera.screenToWorld(pos.x, pos.y);
         this.tryPlacePlayerBlock(world.x, world.y);
         return;
       }
 
-      if (this.phase === 'PLAYER_TURN' && this.turnMode === 'ATTACK') {
-        this.canvas.setPointerCapture(e.pointerId);
-        this.isDraggingAim = true;
-        this.dragStart = pos;
-        this.dragCurrent = pos;
-        this.aimValid = false;
-        this.aimPower = 0;
-      }
+      if (this.phase !== 'PLAYER_TURN') return;
+
+      this.canvas.setPointerCapture(e.pointerId);
+      this.isPointerDown = true;
+      this.dragStart = pos;
+      this.dragCurrent = pos;
+      this.aimValid = false;
+      this.aimPower = 0;
+      this.jumpTriggeredInSwipe = false;
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.isDraggingAim) return;
+      if (!this.isPointerDown || this.paused) return;
       this.dragCurrent = getCanvasPos(e);
-      const dx = this.dragStart.x - this.dragCurrent.x;
-      const dy = this.dragStart.y - this.dragCurrent.y;
-      const dist = Math.hypot(dx, dy);
 
-      if (dist < 18) {
-        this.aimValid = false;
-        this.aimPower = 0;
-      } else {
-        this.aimValid = true;
-        this.aimPower = Math.min(1, Math.max(0.22, dist / 160));
-        this.player.setAimAngle(Math.atan2(dy, dx));
+      if (this.selectedWeapon) {
+        // SHOOT mode: slingshot drag-back
+        const dx = this.dragStart.x - this.dragCurrent.x;
+        const dy = this.dragStart.y - this.dragCurrent.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < 18) {
+          this.aimValid = false;
+          this.aimPower = 0;
+        } else {
+          this.aimValid = true;
+          this.aimPower = Math.min(1, Math.max(0.22, dist / 160));
+          this.player.setAimAngle(Math.atan2(dy, dx));
+        }
+      } else if (!this.selectedBlock && this.phase === 'PLAYER_TURN') {
+        // FREE MOVE mode: swipe left/right to move, slide up to jump
+        const dx = this.dragCurrent.x - this.dragStart.x;
+        const dy = this.dragCurrent.y - this.dragStart.y;
+
+        if (dx > 16) this.moveDir = 1;
+        else if (dx < -16) this.moveDir = -1;
+        else this.moveDir = 0;
+
+        if (dy < -36 && !this.jumpTriggeredInSwipe) {
+          this.jumpTriggeredInSwipe = true;
+          this.player.jump(this.arena.getTerrainHeight(this.player.x));
+        }
       }
     });
 
-    const endDrag = () => {
-      if (!this.isDraggingAim) return;
-      this.isDraggingAim = false;
+    const endPointer = () => {
+      if (!this.isPointerDown) return;
+      this.isPointerDown = false;
+      this.moveDir = 0;
 
-      if (this.aimValid && this.phase === 'PLAYER_TURN' && this.turnMode === 'ATTACK') {
+      if (this.aimValid && this.phase === 'PLAYER_TURN' && this.selectedWeapon) {
         const wId = this.selectedWeapon;
         if (this.playerAmmo[wId] > 0) {
           if (Number.isFinite(this.playerAmmo[wId])) {
@@ -443,24 +458,20 @@ export class GameEngine {
           this.weapons.fire('player', wId, origin, this.player.aimAngle, this.aimPower);
           this.phase = 'PROJECTILE_FLIGHT';
           this.postFlightSide = 'player';
-          this.overviewActive = false;
+          this.selectedWeapon = null;
           this.bannerText = `FIRED ${WEAPONS[wId].shortName.toUpperCase()}`;
-
-          // If current weapon ran out, fallback to arbalet for next turn
-          if (this.playerAmmo[wId] <= 0) {
-            this.selectedWeapon = 'arbalet';
-          }
           this.pushHud(true);
         }
       }
       this.aimValid = false;
     };
 
-    this.canvas.addEventListener('pointerup', endDrag);
-    this.canvas.addEventListener('pointercancel', endDrag);
+    this.canvas.addEventListener('pointerup', endPointer);
+    this.canvas.addEventListener('pointercancel', endPointer);
   }
 
   private tryPlacePlayerBlock(worldX: number, worldY: number): void {
+    if (!this.selectedBlock) return;
     const cfg = BLOCKS[this.selectedBlock];
     if (this.budget < cfg.cost) {
       this.floatingTexts.push({
@@ -476,10 +487,10 @@ export class GameEngine {
       return;
     }
 
-    // Snap Y gently toward ground if close to ground
+    const groundAtX = this.arena.getTerrainHeight(worldX);
     let placeY = worldY;
-    if (Math.abs(placeY - (GROUND_Y - cfg.height / 2)) < 26) {
-      placeY = GROUND_Y - cfg.height / 2;
+    if (Math.abs(placeY - (groundAtX - cfg.height / 2)) < 32) {
+      placeY = groundAtX - cfg.height / 2;
     }
 
     const fighterBodies = [...this.player.parts, ...this.ai.parts];
@@ -502,9 +513,7 @@ export class GameEngine {
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
     this.camera.setViewport(w, h);
-    if (this.overviewActive) {
-      this.camera.overview();
-    } else if (this.phase !== 'PROJECTILE_FLIGHT') {
+    if (this.phase !== 'PROJECTILE_FLIGHT') {
       this.camera.focusZone(this.phase === 'AI_TURN' ? 'ai' : 'player');
     }
   };
@@ -513,10 +522,13 @@ export class GameEngine {
     const dtMs = Math.min(33.3, Math.max(1, now - this.lastTime));
     this.lastTime = now;
 
-    this.update(dtMs);
+    if (!this.paused) {
+      this.update(dtMs);
+    }
     this.render();
+    this.renderMinimap();
 
-    if (now - this.lastHudPush > 120) {
+    if (!this.paused && now - this.lastHudPush > 120) {
       this.pushHud(false);
       this.lastHudPush = now;
     }
@@ -533,11 +545,41 @@ export class GameEngine {
       }
     }
 
-    // Player movement during MOVE mode
-    if (this.phase === 'PLAYER_TURN' && this.turnMode === 'MOVE' && this.moveDir !== 0) {
-      if (this.moveStamina > 0) {
+    // Player turn timer & free-move controls
+    if (this.phase === 'PLAYER_TURN') {
+      this.turnTimeRemaining = Math.max(0, this.turnTimeRemaining - dtMs / 1000);
+      if (this.turnTimeRemaining <= 0) {
+        this.endPlayerTurn();
+        return;
+      }
+
+      if (!this.selectedWeapon && !this.selectedBlock && this.moveDir !== 0) {
         this.player.move(this.moveDir);
-        this.moveStamina = Math.max(0, this.moveStamina - dtMs * 0.12);
+        // Keep camera gently following player if they walk far
+        this.camera.follow(this.player.x + 110, this.player.y - 60, this.camera.zoom);
+      }
+    }
+
+    // AI active movement + attack
+    if (this.phase === 'AI_TURN' && this.aiPlan) {
+      this.aiActionTimerMs -= dtMs;
+      if (this.aiMoving && this.aiPlan.moveTargetX !== null) {
+        const diff = this.aiPlan.moveTargetX - this.ai.x;
+        if (Math.abs(diff) > 16 && this.aiActionTimerMs > 280) {
+          const dir: -1 | 1 = diff > 0 ? 1 : -1;
+          this.ai.move(dir);
+          // Jump if stuck against a block or steep hill
+          if (Math.abs(this.ai.x - this.aiLastX) < 0.25 && Math.random() < 0.12) {
+            this.ai.jump(this.arena.getTerrainHeight(this.ai.x));
+          }
+          this.aiLastX = this.ai.x;
+        } else {
+          this.aiMoving = false;
+        }
+      }
+
+      if (this.aiActionTimerMs <= 0) {
+        this.executeAIShot();
       }
     }
 
@@ -548,11 +590,10 @@ export class GameEngine {
     Matter.Engine.update(this.engine, 1000 / 60);
     this.weapons.update(dtMs);
 
-    // Camera tracking during projectile flight
     if (this.phase === 'PROJECTILE_FLIGHT') {
       const lead = this.weapons.getLeadProjectilePosition();
-      if (lead && !this.overviewActive) {
-        this.camera.follow(lead.x, Math.min(lead.y, GROUND_Y - 120), 0.85);
+      if (lead) {
+        this.camera.follow(lead.x, Math.min(lead.y, 700), 0.85);
       }
       if (!this.weapons.hasActiveProjectiles) {
         this.advanceTurn(this.postFlightSide);
@@ -561,7 +602,6 @@ export class GameEngine {
 
     this.camera.update(dtMs);
 
-    // Particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.lifeMs -= dtMs;
@@ -575,7 +615,6 @@ export class GameEngine {
       p.alpha = p.lifeMs / p.maxLifeMs;
     }
 
-    // Floating texts
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const t = this.floatingTexts[i];
       t.lifeMs -= dtMs;
@@ -595,7 +634,6 @@ export class GameEngine {
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Sky gradient
     const sky = ctx.createLinearGradient(0, 0, 0, h);
     sky.addColorStop(0, '#0f172a');
     sky.addColorStop(0.65, '#1e293b');
@@ -607,41 +645,43 @@ export class GameEngine {
     this.camera.applyTransform(ctx);
 
     // Build zone highlight during PREP or BUILD
-    if (this.phase === 'PREP' || (this.phase === 'PLAYER_TURN' && this.turnMode === 'BUILD')) {
+    if (
+      (this.phase === 'PREP' || this.phase === 'PLAYER_TURN') &&
+      this.selectedBlock !== null
+    ) {
       ctx.save();
       ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
       ctx.strokeStyle = 'rgba(96, 165, 250, 0.5)';
       ctx.setLineDash([10, 8]);
       ctx.lineWidth = 2;
-      ctx.fillRect(PLAYER_ZONE.minX, 140, PLAYER_ZONE.maxX - PLAYER_ZONE.minX, GROUND_Y - 140);
-      ctx.strokeRect(PLAYER_ZONE.minX, 140, PLAYER_ZONE.maxX - PLAYER_ZONE.minX, GROUND_Y - 140);
+      ctx.fillRect(PLAYER_ZONE.minX, 140, PLAYER_ZONE.maxX - PLAYER_ZONE.minX, 660);
+      ctx.strokeRect(PLAYER_ZONE.minX, 140, PLAYER_ZONE.maxX - PLAYER_ZONE.minX, 660);
       ctx.restore();
     }
 
-    // Arena & blocks
     this.arena.render(ctx, (x, y) => this.fog.isVisible(x, y));
 
-    // Player fighter
     this.player.render(
       ctx,
-      this.phase === 'PLAYER_TURN' && this.turnMode === 'ATTACK',
+      this.phase === 'PLAYER_TURN' && this.selectedWeapon !== null,
       this.selectedWeapon
     );
 
-    // AI fighter (only visible if fog cleared at AI position)
     if (this.fog.isVisible(this.ai.x, this.ai.y) || !this.ai.isAlive) {
       this.ai.render(ctx, this.phase === 'AI_TURN', 'arbalet');
     }
 
-    // Projectiles
     this.weapons.render(ctx);
 
-    // Aim trajectory preview
-    if (this.isDraggingAim && this.aimValid) {
+    if (
+      this.isPointerDown &&
+      this.aimValid &&
+      this.selectedWeapon &&
+      this.profileStore.getProfile().settings.showTrajectory
+    ) {
       this.renderAimPreview(ctx);
     }
 
-    // Particles
     for (const p of this.particles) {
       ctx.save();
       ctx.globalAlpha = p.alpha;
@@ -652,10 +692,8 @@ export class GameEngine {
       ctx.restore();
     }
 
-    // Fog of war overlay
     this.fog.render(ctx);
 
-    // Floating combat text (drawn above fog so damage numbers are always readable)
     for (const t of this.floatingTexts) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, t.lifeMs / 350);
@@ -669,39 +707,131 @@ export class GameEngine {
       ctx.restore();
     }
 
-    // World bounds subtle frame
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = 2;
     ctx.strokeRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
     ctx.restore();
 
-    // Screen-space slingshot indicator
-    if (this.isDraggingAim) {
-      ctx.save();
-      ctx.strokeStyle = this.aimValid ? 'rgba(250, 204, 21, 0.85)' : 'rgba(148, 163, 184, 0.5)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(this.dragStart.x, this.dragStart.y);
-      ctx.lineTo(this.dragCurrent.x, this.dragCurrent.y);
-      ctx.stroke();
+    // Screen-space gesture indicator
+    if (this.isPointerDown && this.phase === 'PLAYER_TURN') {
+      if (this.selectedWeapon) {
+        ctx.save();
+        ctx.strokeStyle = this.aimValid ? 'rgba(250, 204, 21, 0.85)' : 'rgba(148, 163, 184, 0.5)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(this.dragStart.x, this.dragStart.y);
+        ctx.lineTo(this.dragCurrent.x, this.dragCurrent.y);
+        ctx.stroke();
 
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
-      ctx.beginPath();
-      ctx.arc(this.dragStart.x, this.dragStart.y, 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+        ctx.beginPath();
+        ctx.arc(this.dragStart.x, this.dragStart.y, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
 
-      if (this.aimValid) {
-        ctx.font = '700 13px system-ui, sans-serif';
-        ctx.fillStyle = '#fde047';
-        ctx.fillText(`${Math.round(this.aimPower * 100)}%`, this.dragStart.x + 14, this.dragStart.y - 12);
+        if (this.aimValid) {
+          ctx.font = '700 13px system-ui, sans-serif';
+          ctx.fillStyle = '#fde047';
+          ctx.fillText(`${Math.round(this.aimPower * 100)}%`, this.dragStart.x + 14, this.dragStart.y - 12);
+        }
+        ctx.restore();
+      } else if (!this.selectedBlock) {
+        // Free-move joystick hint
+        ctx.save();
+        ctx.strokeStyle = 'rgba(96, 165, 250, 0.65)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(this.dragStart.x, this.dragStart.y, 26, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(96, 165, 250, 0.9)';
+        ctx.beginPath();
+        ctx.arc(this.dragCurrent.x, this.dragCurrent.y, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
-      ctx.restore();
     }
   }
 
+  private renderMinimap(): void {
+    const canvas = this.minimapCanvas;
+    const ctx = this.minimapCtx;
+    if (!canvas || !ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    const sx = w / WORLD_WIDTH;
+    const sy = h / WORLD_HEIGHT;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, w, h);
+
+    // Terrain silhouette
+    if (this.arena.terrainPoints.length > 1) {
+      ctx.fillStyle = '#365336';
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (const pt of this.arena.terrainPoints) {
+        ctx.lineTo(pt.x * sx, pt.y * sy);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Blocks
+    for (const b of this.arena.blocks) {
+      if (b.side === 'ai' && !this.fog.isVisible(b.body.position.x, b.body.position.y)) continue;
+      ctx.fillStyle = b.side === 'player' ? '#60a5fa' : '#f87171';
+      ctx.fillRect(b.body.position.x * sx - 2, b.body.position.y * sy - 2, 4, 4);
+    }
+
+    // Player dot
+    ctx.fillStyle = '#3b82f6';
+    ctx.beginPath();
+    ctx.arc(this.player.x * sx, this.player.y * sy, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // AI dot if discovered
+    if (this.fog.isVisible(this.ai.x, this.ai.y) || !this.ai.isAlive) {
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(this.ai.x * sx, this.ai.y * sy, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Projectiles
+    ctx.fillStyle = '#fde047';
+    for (const p of this.weapons.projectiles) {
+      ctx.beginPath();
+      ctx.arc(p.body.position.x * sx, p.body.position.y * sy, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Unexplored fog tint on right half
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+    if (!this.fog.isVisible(AI_ZONE.spawnX, 650)) {
+      ctx.fillRect(1150 * sx, 0, w - 1150 * sx, h);
+    }
+
+    // Camera viewport box
+    const vp = this.camera.getViewportWorldBounds();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(
+      Math.max(0, vp.left * sx),
+      Math.max(0, vp.top * sy),
+      Math.min(w, vp.width * sx),
+      Math.min(h, vp.height * sy)
+    );
+  }
+
   private renderAimPreview(ctx: CanvasRenderingContext2D): void {
+    if (!this.selectedWeapon) return;
     const cfg = WEAPONS[this.selectedWeapon];
     const origin = this.player.getWeaponOrigin();
     const speed = cfg.speed * this.aimPower;
@@ -728,11 +858,13 @@ export class GameEngine {
 
   private pushHud(force: boolean): void {
     if (!force && this.phase === 'GAME_OVER') return;
+    const profile = this.profileStore.getProfile();
     this.onHudUpdate({
       phase: this.phase,
-      turnMode: this.turnMode,
+      activeTool: this.getActiveTool(),
       turnNumber: this.turnNumber,
-      maxTurns: MAX_TURNS,
+      turnTimeRemaining: Math.ceil(this.turnTimeRemaining),
+      turnDurationSec: profile.settings.turnTimeSec,
       activeSide: this.activeSide,
       prepTimeRemaining: Math.ceil(this.prepTimeRemaining),
       budget: this.budget,
@@ -745,22 +877,17 @@ export class GameEngine {
       aiHp: this.ai.hp,
       aiMaxHp: this.ai.maxHp,
       aiDamageDealt: this.ai.damageDealt,
-      moveStamina: Math.round(this.moveStamina),
-      maxMoveStamina: MOVE_STAMINA,
-      overviewActive: this.overviewActive,
+      coins: profile.coins,
+      coinDelta: this.coinDelta,
       bannerText: this.bannerText,
       winner: this.winner,
       winReason: this.winReason,
       canUndoPrep: this.prepPlacedBlocks.length > 0,
-      buildBonusUsedThisTurn: this.buildBonusUsedThisTurn,
     });
   }
 
   public destroy(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
-    if (this.aiTimerId !== null) {
-      window.clearTimeout(this.aiTimerId);
-    }
   }
 }

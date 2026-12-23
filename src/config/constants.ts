@@ -16,11 +16,14 @@ export const AI_ZONE = {
 
 export const PREP_DURATION_SEC = 45;
 export const PREP_BUDGET = 150;
-export const REINFORCE_BUDGET_BONUS = 25;
+export const TURN_BUDGET_BONUS = 25;
 
-export const MAX_TURNS = 12; // 6 turns per side
+export const DEFAULT_TURN_DURATION_SEC = 20;
 export const FIGHTER_MAX_HP = 100;
-export const MOVE_STAMINA = 260;
+
+export const STARTING_COINS = 250;
+export const WIN_REWARD_COINS = 100;
+export const LOSS_PENALTY_COINS = 40;
 
 export const BODY_PART_MULTIPLIERS = {
   head: 1.75,

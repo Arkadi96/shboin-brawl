@@ -31,15 +31,27 @@ export class Camera {
     this.targetZoom = zoom;
   }
 
+  public panToWorldX(worldX: number, immediate = false): void {
+    const clampedX = Math.max(240, Math.min(WORLD_WIDTH - 240, worldX));
+    this.targetX = clampedX;
+    this.targetY = GROUND_Y - 150;
+    this.targetZoom = Math.min(1.05, Math.max(0.65, this.viewWidth / 1150));
+    if (immediate) {
+      this.x = this.targetX;
+      this.y = this.targetY;
+      this.zoom = this.targetZoom;
+    }
+  }
+
   public focusZone(side: Side): void {
     const baseZoom = Math.min(1.1, Math.max(0.65, this.viewWidth / 1150));
     if (side === 'player') {
       this.targetX = PLAYER_ZONE.spawnX + 120;
-      this.targetY = GROUND_Y - 130;
+      this.targetY = GROUND_Y - 145;
       this.targetZoom = baseZoom;
     } else {
       this.targetX = AI_ZONE.spawnX - 120;
-      this.targetY = GROUND_Y - 130;
+      this.targetY = GROUND_Y - 145;
       this.targetZoom = baseZoom;
     }
   }
@@ -52,8 +64,19 @@ export class Camera {
     this.targetY = GROUND_Y - 180;
   }
 
+  public getViewportWorldBounds(): { left: number; top: number; width: number; height: number } {
+    const w = this.viewWidth / this.zoom;
+    const h = this.viewHeight / this.zoom;
+    return {
+      left: this.x - w / 2,
+      top: this.y - h / 2,
+      width: w,
+      height: h,
+    };
+  }
+
   public update(dtMs: number): void {
-    const t = Math.min(1, dtMs * 0.0075);
+    const t = Math.min(1, dtMs * 0.01);
     this.x += (this.targetX - this.x) * t;
     this.y += (this.targetY - this.y) * t;
     this.zoom += (this.targetZoom - this.zoom) * t;

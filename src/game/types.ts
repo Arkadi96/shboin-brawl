@@ -1,3 +1,5 @@
+export type AppScreen = 'MENU' | 'STORE' | 'COLLECTION' | 'SETTINGS' | 'GAME';
+
 export type GamePhase =
   | 'PREP'
   | 'PLAYER_TURN'
@@ -5,7 +7,7 @@ export type GamePhase =
   | 'AI_TURN'
   | 'GAME_OVER';
 
-export type TurnActionMode = 'ATTACK' | 'MOVE' | 'BUILD';
+export type ActiveTool = 'MOVE' | 'BUILD' | 'SHOOT';
 
 export type Side = 'player' | 'ai';
 
@@ -46,14 +48,15 @@ export interface FloatingText {
 
 export interface GameHudState {
   phase: GamePhase;
-  turnMode: TurnActionMode;
+  activeTool: ActiveTool;
   turnNumber: number;
-  maxTurns: number;
+  turnTimeRemaining: number;
+  turnDurationSec: number;
   activeSide: Side;
   prepTimeRemaining: number;
   budget: number;
-  selectedBlock: BlockType;
-  selectedWeapon: WeaponId;
+  selectedBlock: BlockType | null;
+  selectedWeapon: WeaponId | null;
   playerAmmo: Record<WeaponId, number>;
   playerHp: number;
   playerMaxHp: number;
@@ -61,12 +64,10 @@ export interface GameHudState {
   aiHp: number;
   aiMaxHp: number;
   aiDamageDealt: number;
-  moveStamina: number;
-  maxMoveStamina: number;
-  overviewActive: boolean;
+  coins: number;
+  coinDelta: number;
   bannerText: string;
   winner: Side | 'draw' | null;
   winReason: string;
   canUndoPrep: boolean;
-  buildBonusUsedThisTurn: boolean;
 }

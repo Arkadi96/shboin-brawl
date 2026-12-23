@@ -1,4 +1,4 @@
-import { AI_ZONE, GROUND_Y } from '../config/constants';
+import { AI_ZONE } from '../config/constants';
 import { WEAPONS } from '../config/weapons';
 import type { Arena } from './Arena';
 import type { RagdollFighter } from './RagdollFighter';
@@ -6,6 +6,7 @@ import type { WeaponId } from './types';
 
 export interface AIDecision {
   type: 'ATTACK' | 'REINFORCE';
+  moveTargetX: number | null;
   weaponId?: WeaponId;
   angle?: number;
   power?: number;
@@ -36,25 +37,50 @@ export class AIController {
     }
   }
 
-  public decide(
+  public planTurn(
     ai: RagdollFighter,
     player: RagdollFighter,
     arena: Arena,
     turnNumber: number
   ): AIDecision {
-    // Check if AI front cover is depleted; ~20% chance to reinforce
+    // 65% chance to reposition within AI_ZONE before acting
+    let moveTargetX: number | null = null;
+    if (Math.random() < 0.65) {
+      const offset = (Math.random() < 0.5 ? -1 : 1) * (90 + Math.random() * 130);
+      moveTargetX = Math.max(AI_ZONE.minX + 60, Math.min(AI_ZONE.maxX - 60, ai.x + offset));
+    }
+
+    // Occasional cover reinforcement if fort is damaged
     const aiBlocks = arena.blocks.filter((b) => b.side === 'ai');
     if (aiBlocks.length < 4 && Math.random() < 0.22) {
       const reinforceX = Math.max(AI_ZONE.minX + 40, ai.x - 95);
+      const reinforceY = arena.getTerrainHeight(reinforceX) - 28;
       const fighterBodies = [...ai.parts, ...player.parts];
-      if (arena.canPlaceBlock('ai', reinforceX, GROUND_Y - 28, 'stone', fighterBodies)) {
-        arena.placeBlock('ai', reinforceX, GROUND_Y - 28, 'stone');
-        return { type: 'REINFORCE' };
+      if (arena.canPlaceBlock('ai', reinforceX, reinforceY, 'stone', fighterBodies)) {
+        arena.placeBlock('ai', reinforceX, reinforceY, 'stone');
+        return { type: 'REINFORCE', moveTargetX };
       }
     }
 
-    // Choose weapon based on ammo & distance
-    const dist = Math.abs(ai.x - player.x);
+    // Attack calculation (using projected position if AI moves)
+    const shootFromX = moveTargetX ?? ai.x;
+    const shootFromY = arena.getTerrainHeight(shootFromX) - 72;
+    const shot = this.computeShot(shootFromX, shootFromY, player, turnNumber);
+
+    return {
+      type: 'ATTACK',
+      moveTargetX,
+      ...shot,
+    };
+  }
+
+  public computeShot(
+    fromX: number,
+    fromY: number,
+    player: RagdollFighter,
+    turnNumber: number
+  ): { weaponId: WeaponId; angle: number; power: number } {
+    const dist = Math.abs(fromX - player.x);
     let weaponId: WeaponId = 'arbalet';
     const roll = Math.random();
     if (this.ammo.f1 > 0 && roll < 0.25) {
@@ -68,30 +94,23 @@ export class AIController {
     }
 
     const cfg = WEAPONS[weaponId];
-    const origin = { x: ai.x - 24, y: ai.y - 10 };
-    const dx = player.x - origin.x; // negative (shooting left)
-    const dy = player.y - origin.y;
+    const originX = fromX - 24;
+    const originY = fromY - 10;
+    const dx = player.x - originX;
+    const dy = player.y - originY;
 
-    // Simple ballistic arc estimate
     const power = Math.min(0.98, Math.max(0.55, 0.72 + Math.abs(dx) / 3600));
     const speed = cfg.speed * power;
-    const gravity = 0.278 * cfg.gravityScale; // approx per-tick gravity in px/frame^2
+    const gravity = 0.278 * cfg.gravityScale;
 
-    // Estimate flight frames
     const estFrames = Math.abs(dx) / Math.max(6, speed * 0.82);
     const arcLift = 0.5 * gravity * estFrames * estFrames;
     const aimTargetY = dy - arcLift;
 
     const baseAngle = Math.atan2(aimTargetY, dx);
-    // Controlled inaccuracy that tightens slightly as turns progress
-    const maxSpread = Math.max(0.035, 0.14 - turnNumber * 0.009);
+    const maxSpread = Math.max(0.035, 0.14 - turnNumber * 0.008);
     const angle = baseAngle + (Math.random() - 0.5) * maxSpread;
 
-    return {
-      type: 'ATTACK',
-      weaponId,
-      angle,
-      power,
-    };
+    return { weaponId, angle, power };
   }
 }
