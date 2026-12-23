@@ -325,6 +325,7 @@ export class GameEngine {
     this.budget += TURN_BUDGET_BONUS;
     this.turnTimeRemaining = this.profileStore.getProfile().settings.turnTimeSec;
     this.bannerText = 'YOUR TURN';
+    this.camera.focusFighter(this.player.x, this.player.y, 'player');
     this.pushHud(true);
   }
 
@@ -334,6 +335,7 @@ export class GameEngine {
     this.moveDir = 0;
     this.isPointerDown = false;
     this.bannerText = 'ENEMY';
+    this.camera.focusFighter(this.ai.x, this.ai.y, 'ai');
 
     this.aiPlan = this.aiController.planTurn(this.ai, this.player, this.arena, this.turnNumber);
     this.aiMoving = this.aiPlan.moveTargetX !== null;
@@ -636,7 +638,9 @@ export class GameEngine {
         this.pushHud(true);
       }
 
-      if (!this.selectedWeapon && !this.selectedBlock && this.moveDir !== 0) {
+      if (this.isPointerDown && this.selectedWeapon && this.aimValid) {
+        this.camera.aimView(this.player.x, this.player.y, this.player.aimAngle, this.aimPower);
+      } else if (!this.selectedWeapon && !this.selectedBlock && this.moveDir !== 0) {
         this.player.move(this.moveDir);
         this.camera.focusFighter(this.player.x, this.player.y, 'player');
       }

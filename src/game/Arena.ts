@@ -45,7 +45,7 @@ const TERRAIN_STEP = 24;
 
 export class Arena {
   public readonly world: Matter.World;
-  public readonly waterLevel = 748;
+  public readonly waterLevel = 735;
   public readonly lakes: Lake[] = [];
   public readonly terrainPoints: TerrainPoint[] = [];
   public segmentBodies: Array<Matter.Body | null> = [];
@@ -102,15 +102,15 @@ export class Arena {
       const n3 = Math.cos(x * 0.014 + p3) * a3;
       let rawY = baseHeight + n1 + n2 + n3;
 
-      // Carve local lake valleys
+      // Carve deep local lake valleys so fighters genuinely float with feet off the floor
       const d1 = Math.abs(x - lake1X);
       if (d1 < lake1Half) {
-        rawY += Math.cos((d1 / lake1Half) * (Math.PI / 2)) * 112;
+        rawY += Math.cos((d1 / lake1Half) * (Math.PI / 2)) * 145;
       }
       if (hasSecondLake) {
         const d2 = Math.abs(x - lake2X);
         if (d2 < lake2Half) {
-          rawY += Math.cos((d2 / lake2Half) * (Math.PI / 2)) * 98;
+          rawY += Math.cos((d2 / lake2Half) * (Math.PI / 2)) * 135;
         }
       }
 
@@ -126,7 +126,7 @@ export class Arena {
         rawY = rawY * (1 - blend * 0.75) + 695 * (blend * 0.75);
       }
 
-      const y = Math.max(595, Math.min(820, rawY));
+      const y = Math.max(595, Math.min(WORLD_HEIGHT - 16, rawY));
       this.terrainPoints.push({ x, y });
     }
   }
@@ -534,7 +534,7 @@ export class Arena {
     ctx.save();
     for (const lake of this.lakes) {
       ctx.fillStyle = 'rgba(14, 165, 233, 0.52)';
-      ctx.fillRect(lake.minX, lake.surfaceY, lake.maxX - lake.minX, 110);
+      ctx.fillRect(lake.minX, lake.surfaceY, lake.maxX - lake.minX, 170);
 
       ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
       ctx.lineWidth = 2.5;

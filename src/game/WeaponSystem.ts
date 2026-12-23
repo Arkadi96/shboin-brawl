@@ -255,16 +255,58 @@ export class WeaponSystem {
       const dealt = victim.applyHit(fighterMeta.part, base, impactVel, other);
       this.callbacks.onDamageDealt(proj.owner, dealt);
 
-      // Severing on heavy limb hits or fatal headshots
+      // Severing on limb hits, shotgun blasts, or fatal headshots
       const struckLimb = victim.getLimbByBody(other);
       if (struckLimb === 'head' && !victim.isAlive) {
-        victim.severPart('head', impactVel);
+        if (victim.severPart('head', impactVel)) {
+          this.spawnImpactSparks(pos.x, pos.y, '#dc2626', 14);
+          this.callbacks.onSpawnFloatingText({
+            x: pos.x,
+            y: pos.y - 36,
+            vy: -1.1,
+            text: 'FATALITY!',
+            color: '#ef4444',
+            lifeMs: 1200,
+            maxLifeMs: 1200,
+            scale: 1.35,
+          });
+        }
       } else if (
         struckLimb &&
         struckLimb !== 'head' &&
-        (proj.config.id === 'shotgun' || dealt >= 14 || Math.random() < 0.35)
+        (dealt >= 6 || proj.config.id === 'shotgun')
       ) {
-        victim.severPart(struckLimb, impactVel);
+        if (victim.severPart(struckLimb, impactVel)) {
+          this.spawnImpactSparks(pos.x, pos.y, '#dc2626', 10);
+          this.callbacks.onSpawnFloatingText({
+            x: pos.x,
+            y: pos.y - 30,
+            vy: -1.0,
+            text: 'LIMB CUT!',
+            color: '#f87171',
+            lifeMs: 950,
+            maxLifeMs: 950,
+            scale: 1.1,
+          });
+        }
+      } else if (proj.config.id === 'shotgun' && Math.random() < 0.45) {
+        const intact = victim.getIntactLimbs();
+        if (intact.length > 0) {
+          const pick = intact[Math.floor(Math.random() * intact.length)];
+          if (victim.severPart(pick, impactVel)) {
+            this.spawnImpactSparks(pos.x, pos.y, '#dc2626', 10);
+            this.callbacks.onSpawnFloatingText({
+              x: pos.x,
+              y: pos.y - 30,
+              vy: -1.0,
+              text: 'LIMB CUT!',
+              color: '#f87171',
+              lifeMs: 950,
+              maxLifeMs: 950,
+              scale: 1.1,
+            });
+          }
+        }
       }
 
       this.callbacks.onSpawnFloatingText({
@@ -333,22 +375,50 @@ export class WeaponSystem {
         const dealt = fighter.applyHit('torso', proj.config.baseDamage * falloff, { x: 0, y: 0 });
         fighter.applyExplosionImpulse(pos.x, pos.y, radius, proj.config.id === 'c4' ? 14 : 10);
 
-        // Close blast severs a random intact limb (and head on fatal C4 blast)
-        if (dist < radius * 0.72) {
+        // Close blast severs a random intact limb (and head on fatal explosion)
+        if (dist < radius * 0.85) {
           const intact = fighter.getIntactLimbs();
           if (intact.length > 0) {
             const pick = intact[Math.floor(Math.random() * intact.length)];
-            fighter.severPart(pick, {
-              x: Math.sign(fighter.x - pos.x) * 6,
-              y: -5,
-            });
+            if (
+              fighter.severPart(pick, {
+                x: Math.sign(fighter.x - pos.x) * 7,
+                y: -6,
+              })
+            ) {
+              this.spawnImpactSparks(fighter.x, fighter.y, '#dc2626', 12);
+              this.callbacks.onSpawnFloatingText({
+                x: fighter.x,
+                y: fighter.y - 56,
+                vy: -1.0,
+                text: 'LIMB CUT!',
+                color: '#f87171',
+                lifeMs: 950,
+                maxLifeMs: 950,
+                scale: 1.1,
+              });
+            }
           }
         }
-        if (!fighter.isAlive && proj.config.id === 'c4') {
-          fighter.severPart('head', {
-            x: Math.sign(fighter.x - pos.x) * 7,
-            y: -7,
-          });
+        if (!fighter.isAlive) {
+          if (
+            fighter.severPart('head', {
+              x: Math.sign(fighter.x - pos.x) * 7,
+              y: -7,
+            })
+          ) {
+            this.spawnImpactSparks(fighter.x, fighter.y - 24, '#dc2626', 14);
+            this.callbacks.onSpawnFloatingText({
+              x: fighter.x,
+              y: fighter.y - 72,
+              vy: -1.1,
+              text: 'FATALITY!',
+              color: '#ef4444',
+              lifeMs: 1200,
+              maxLifeMs: 1200,
+              scale: 1.35,
+            });
+          }
         }
 
         if (side !== proj.owner) {

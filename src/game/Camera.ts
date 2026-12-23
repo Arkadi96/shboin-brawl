@@ -39,12 +39,15 @@ export class Camera {
     side: Side,
     smoothTurnPan = false
   ): void {
-    const baseZoom = Math.min(1.05, Math.max(0.68, this.viewWidth / 1150));
-    const forward = side === 'player' ? 160 : -160;
-    this.targetX = Math.max(220, Math.min(WORLD_WIDTH - 220, fighterX + forward));
-    this.targetY = Math.max(240, Math.min(GROUND_Y - 110, fighterY - 45));
+    const baseZoom = Math.min(1.15, Math.max(0.85, this.viewWidth / 760));
+    const visWidth = this.viewWidth / baseZoom;
+    const forward = side === 'player' ? 110 : -110;
+    const minX = Math.max(180, visWidth * 0.5 - 60);
+    const maxX = Math.min(WORLD_WIDTH - 180, WORLD_WIDTH - visWidth * 0.5 + 60);
+    this.targetX = Math.max(minX, Math.min(maxX, fighterX + forward));
+    this.targetY = Math.max(240, Math.min(GROUND_Y - 105, fighterY - 45));
     this.targetZoom = baseZoom;
-    this.panSpeed = smoothTurnPan ? 0.0042 : 0.0075;
+    this.panSpeed = smoothTurnPan ? 0.0045 : 0.009;
   }
 
   public aimView(
@@ -54,20 +57,22 @@ export class Camera {
     aimPower: number
   ): void {
     const p = Math.max(0, Math.min(1, aimPower));
-    const baseZoom = Math.min(0.96, Math.max(0.68, this.viewWidth / 1150));
-    const minZoom = Math.max(0.5, this.viewWidth / 2100);
+    const baseZoom = Math.min(1.15, Math.max(0.85, this.viewWidth / 760));
+    const minZoom = Math.max(0.42, this.viewWidth / 2050);
     const zoom = baseZoom - (baseZoom - minZoom) * p;
 
     const visWidth = this.viewWidth / zoom;
     const dirX = Math.cos(aimAngle);
     const aimSign = dirX >= 0 ? 1 : -1;
 
-    // Place fighter near the back quarter of the screen so forward target area is maximized
-    const forwardOffset = aimSign * visWidth * (0.24 + 0.08 * p);
-    this.targetX = Math.max(220, Math.min(WORLD_WIDTH - 220, fighterX + forwardOffset));
-    this.targetY = Math.max(200, Math.min(GROUND_Y - 110, fighterY - 55 - 85 * p));
+    // Keep fighter near the back edge (~15-20% from edge) so forward target zone is maximized
+    const forwardOffset = aimSign * visWidth * (0.28 + 0.08 * p);
+    const minX = Math.max(180, visWidth * 0.5 - 80);
+    const maxX = Math.min(WORLD_WIDTH - 180, WORLD_WIDTH - visWidth * 0.5 + 80);
+    this.targetX = Math.max(minX, Math.min(maxX, fighterX + forwardOffset));
+    this.targetY = Math.max(200, Math.min(GROUND_Y - 105, fighterY - 55 - 95 * p));
     this.targetZoom = zoom;
-    this.panSpeed = 0.0065;
+    this.panSpeed = 0.012;
   }
 
   public panToWorldX(worldX: number, immediate = false): void {

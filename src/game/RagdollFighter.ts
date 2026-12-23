@@ -49,6 +49,7 @@ export class RagdollFighter {
   private walkPhase = 0;
   private swimPhase = 0;
   private isMovingNow = false;
+  private lastMoveDir: -1 | 1 = 1;
   private lastJumpTime = 0;
   private recoilMs = 0;
   private muzzleFlashMs = 0;
@@ -155,7 +156,7 @@ export class RagdollFighter {
 
     const constraint = this.jointMap[part];
     if (constraint) {
-      Matter.Composite.remove(this.composite, constraint);
+      Matter.Composite.remove(this.composite, constraint, true);
       this.jointMap[part] = null;
     }
 
@@ -163,11 +164,13 @@ export class RagdollFighter {
     this.bleedingStumps.push(part);
 
     const body = this[part];
+    const sepDir = part.startsWith('left') ? -1 : 1;
+    Matter.Body.translate(body, { x: sepDir * 6, y: -5 });
     Matter.Body.setVelocity(body, {
-      x: impulseVel.x * 1.4 + (Math.random() - 0.5) * 3,
-      y: impulseVel.y * 1.2 - 4.5,
+      x: impulseVel.x * 1.6 + sepDir * 2.5,
+      y: impulseVel.y * 1.2 - 5.5,
     });
-    Matter.Body.setAngularVelocity(body, (Math.random() - 0.5) * 0.6);
+    Matter.Body.setAngularVelocity(body, (Math.random() - 0.5) * 0.75);
     return true;
   }
 
@@ -223,6 +226,7 @@ export class RagdollFighter {
   public move(dir: -1 | 1): void {
     if (!this.isAlive) return;
     this.isMovingNow = true;
+    this.lastMoveDir = dir;
     this.walkPhase += 0.38;
 
     const speed = this.inWater ? 3.8 : 5.4;
@@ -356,18 +360,18 @@ export class RagdollFighter {
     this.inWater = submerged;
 
     const footY = this.getLowestFootY();
-    const touchingFloor = footY >= terrainY - 12;
+    const touchingFloor = terrainY - footY <= 14;
     this.isFloatingInWater = submerged && !touchingFloor;
 
     if (submerged && lake) {
-      const targetTorsoY = lake.surfaceY + 8;
+      const targetTorsoY = lake.surfaceY + 4;
       const depthError = this.torso.position.y - targetTorsoY;
 
       for (const part of this.parts) {
-        if (part.position.y > lake.surfaceY) {
+        if (part.position.y > lake.surfaceY - 4) {
           Matter.Body.setVelocity(part, {
             x: part.velocity.x * 0.88,
-            y: part.velocity.y * 0.85 - (depthError > 0 ? 0.52 : 0.16),
+            y: part.velocity.y * 0.84 - (depthError > 0 ? 0.58 : 0.16),
           });
         }
       }
@@ -391,6 +395,41 @@ export class RagdollFighter {
 
     const stab = this.stunMs > 0 ? 0.12 : 1.0;
 
+    // Swimming animation (active freestyle or idle treading water)
+    if (this.inWater && this.stunMs <= 0) {
+      this.swimPhase += dtMs * (movingThisTick ? 0.016 : 0.0075);
+      const targetTorsoAngle = movingThisTick ? this.lastMoveDir * 0.48 : 0;
+      Matter.Body.setAngularVelocity(
+        this.torso,
+        this.torso.angularVelocity * 0.7 - (this.torso.angle - targetTorsoAngle) * 0.2
+      );
+      if (!this.severedParts.has('head')) {
+        Matter.Body.setAngularVelocity(
+          this.head,
+          this.head.angularVelocity * 0.7 - this.head.angle * 0.18
+        );
+      }
+
+      const armAmp = movingThisTick ? 1.15 : 0.7;
+      const legAmp = movingThisTick ? 0.75 : 0.45;
+      const armTarget = Math.sin(this.swimPhase) * armAmp;
+      const legTarget = Math.sin(this.swimPhase * 1.4) * legAmp;
+
+      if (!this.severedParts.has('leftArm')) {
+        Matter.Body.setAngularVelocity(this.leftArm, (armTarget - this.leftArm.angle) * 0.32);
+      }
+      if (!this.severedParts.has('rightArm')) {
+        Matter.Body.setAngularVelocity(this.rightArm, (-armTarget - this.rightArm.angle) * 0.32);
+      }
+      if (!this.severedParts.has('leftLeg')) {
+        Matter.Body.setAngularVelocity(this.leftLeg, (-legTarget - this.leftLeg.angle) * 0.28);
+      }
+      if (!this.severedParts.has('rightLeg')) {
+        Matter.Body.setAngularVelocity(this.rightLeg, (legTarget - this.rightLeg.angle) * 0.28);
+      }
+      return;
+    }
+
     Matter.Body.setAngularVelocity(
       this.torso,
       this.torso.angularVelocity * (1 - 0.28 * stab) - this.torso.angle * 0.18 * stab
@@ -400,25 +439,6 @@ export class RagdollFighter {
         this.head,
         this.head.angularVelocity * (1 - 0.3 * stab) - this.head.angle * 0.15 * stab
       );
-    }
-
-    // Swimming animation (active or idle treading water)
-    if (this.inWater && this.stunMs <= 0) {
-      this.swimPhase += dtMs * (movingThisTick ? 0.014 : 0.006);
-      const paddle = Math.sin(this.swimPhase) * (movingThisTick ? 0.65 : 0.32);
-      if (!this.severedParts.has('leftArm')) {
-        Matter.Body.setAngularVelocity(this.leftArm, (paddle - this.leftArm.angle) * 0.25);
-      }
-      if (!this.severedParts.has('rightArm')) {
-        Matter.Body.setAngularVelocity(this.rightArm, (-paddle - this.rightArm.angle) * 0.25);
-      }
-      if (!this.severedParts.has('leftLeg')) {
-        Matter.Body.setAngularVelocity(this.leftLeg, (-paddle * 0.6 - this.leftLeg.angle) * 0.2);
-      }
-      if (!this.severedParts.has('rightLeg')) {
-        Matter.Body.setAngularVelocity(this.rightLeg, (paddle * 0.6 - this.rightLeg.angle) * 0.2);
-      }
-      return;
     }
 
     if (!movingThisTick && this.stunMs <= 0) {
