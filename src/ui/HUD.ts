@@ -44,6 +44,7 @@ export class HUD {
       state.canUndoPrep ? '1' : '0',
       state.budget,
       state.coins,
+      state.playerFloatingInWater ? '1' : '0',
       ammoKey,
       state.winner ?? '',
     ].join('|');
@@ -220,7 +221,7 @@ export class HUD {
         const ammo = state.playerAmmo[wId];
         const btn = document.createElement('button');
         btn.className = `btn compact ${state.selectedWeapon === wId ? 'active' : ''}`;
-        btn.disabled = ammo <= 0;
+        btn.disabled = ammo <= 0 || state.playerFloatingInWater;
         const ammoLabel = Number.isFinite(ammo) ? `${ammo}` : '∞';
         btn.innerHTML = `${cfg.shortName} <span class="badge">${ammoLabel}</span>`;
         btn.addEventListener('click', () => this.engine.selectWeapon(wId));
@@ -229,8 +230,9 @@ export class HUD {
 
       const hint = document.createElement('span');
       hint.className = 'hint-text';
-      hint.textContent =
-        state.activeTool === 'SHOOT'
+      hint.textContent = state.playerFloatingInWater
+        ? 'Swim to shore to shoot'
+        : state.activeTool === 'SHOOT'
           ? 'Drag back to shoot'
           : state.activeTool === 'BUILD'
             ? 'Tap zone to place'

@@ -27,10 +27,47 @@ export class Camera {
   }
 
   public follow(worldX: number, worldY: number, zoom = 0.95, speed = 0.0085): void {
-    this.targetX = worldX;
-    this.targetY = worldY;
+    this.targetX = Math.max(200, Math.min(WORLD_WIDTH - 200, worldX));
+    this.targetY = Math.max(180, Math.min(GROUND_Y - 80, worldY));
     this.targetZoom = zoom;
     this.panSpeed = speed;
+  }
+
+  public focusFighter(
+    fighterX: number,
+    fighterY: number,
+    side: Side,
+    smoothTurnPan = false
+  ): void {
+    const baseZoom = Math.min(1.05, Math.max(0.68, this.viewWidth / 1150));
+    const forward = side === 'player' ? 160 : -160;
+    this.targetX = Math.max(220, Math.min(WORLD_WIDTH - 220, fighterX + forward));
+    this.targetY = Math.max(240, Math.min(GROUND_Y - 110, fighterY - 45));
+    this.targetZoom = baseZoom;
+    this.panSpeed = smoothTurnPan ? 0.0042 : 0.0075;
+  }
+
+  public aimView(
+    fighterX: number,
+    fighterY: number,
+    aimAngle: number,
+    aimPower: number
+  ): void {
+    const p = Math.max(0, Math.min(1, aimPower));
+    const baseZoom = Math.min(0.96, Math.max(0.68, this.viewWidth / 1150));
+    const minZoom = Math.max(0.5, this.viewWidth / 2100);
+    const zoom = baseZoom - (baseZoom - minZoom) * p;
+
+    const visWidth = this.viewWidth / zoom;
+    const dirX = Math.cos(aimAngle);
+    const aimSign = dirX >= 0 ? 1 : -1;
+
+    // Place fighter near the back quarter of the screen so forward target area is maximized
+    const forwardOffset = aimSign * visWidth * (0.24 + 0.08 * p);
+    this.targetX = Math.max(220, Math.min(WORLD_WIDTH - 220, fighterX + forwardOffset));
+    this.targetY = Math.max(200, Math.min(GROUND_Y - 110, fighterY - 55 - 85 * p));
+    this.targetZoom = zoom;
+    this.panSpeed = 0.0065;
   }
 
   public panToWorldX(worldX: number, immediate = false): void {
@@ -47,17 +84,8 @@ export class Camera {
   }
 
   public focusZone(side: Side, smoothTurnPan = false): void {
-    const baseZoom = Math.min(1.1, Math.max(0.65, this.viewWidth / 1150));
-    this.panSpeed = smoothTurnPan ? 0.0042 : 0.0075;
-    if (side === 'player') {
-      this.targetX = PLAYER_ZONE.spawnX + 120;
-      this.targetY = GROUND_Y - 145;
-      this.targetZoom = baseZoom;
-    } else {
-      this.targetX = AI_ZONE.spawnX - 120;
-      this.targetY = GROUND_Y - 145;
-      this.targetZoom = baseZoom;
-    }
+    const x = side === 'player' ? PLAYER_ZONE.spawnX : AI_ZONE.spawnX;
+    this.focusFighter(x, GROUND_Y - 72, side, smoothTurnPan);
   }
 
   public overview(): void {

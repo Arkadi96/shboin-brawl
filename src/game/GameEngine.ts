@@ -217,7 +217,7 @@ export class GameEngine {
     this.moveDir = 0;
     this.aiPlan = null;
 
-    this.camera.focusZone('player');
+    this.camera.focusFighter(this.player.x, this.player.y, 'player');
     this.pushHud(true);
   }
 
@@ -247,6 +247,19 @@ export class GameEngine {
 
   public selectWeapon(weaponId: WeaponId): void {
     if (this.phase !== 'PLAYER_TURN') return;
+    if (this.player.isFloatingInWater) {
+      this.floatingTexts.push({
+        x: this.player.x,
+        y: this.player.y - 40,
+        vy: -0.9,
+        text: "CAN'T SHOOT IN WATER",
+        color: '#38bdf8',
+        lifeMs: 900,
+        maxLifeMs: 900,
+        scale: 0.95,
+      });
+      return;
+    }
     if (this.playerAmmo[weaponId] <= 0) return;
 
     this.selectedWeapon = this.selectedWeapon === weaponId ? null : weaponId;
@@ -289,7 +302,10 @@ export class GameEngine {
     this.phase = 'TURN_INTRO';
     this.activeSide = side;
     this.phaseTimerMs = TURN_INTRO_DELAY_MS;
-    this.camera.focusZone(side, true);
+    this.player.stopBleeding();
+    this.ai.stopBleeding();
+    const targetFighter = side === 'player' ? this.player : this.ai;
+    this.camera.focusFighter(targetFighter.x, targetFighter.y, side, true);
     this.bannerText = side === 'player' ? 'YOU' : 'ENEMY';
     if (firstTurn) {
       this.showToast(side === 'player' ? 'YOU GO FIRST!' : 'ENEMY GOES FIRST!', TURN_INTRO_DELAY_MS);
@@ -462,10 +478,12 @@ export class GameEngine {
         if (dist < 18) {
           this.aimValid = false;
           this.aimPower = 0;
+          this.camera.focusFighter(this.player.x, this.player.y, 'player');
         } else {
           this.aimValid = true;
           this.aimPower = Math.min(1, Math.max(0.22, dist / 160));
           this.player.setAimAngle(Math.atan2(dy, dx));
+          this.camera.aimView(this.player.x, this.player.y, this.player.aimAngle, this.aimPower);
         }
       } else if (!this.selectedBlock && this.phase === 'PLAYER_TURN') {
         const dx = this.dragCurrent.x - this.dragStart.x;
@@ -502,6 +520,8 @@ export class GameEngine {
           this.bannerText = WEAPONS[wId].shortName.toUpperCase();
           this.pushHud(true);
         }
+      } else if (this.phase === 'PLAYER_TURN') {
+        this.camera.focusFighter(this.player.x, this.player.y, 'player');
       }
       this.aimValid = false;
     };
@@ -554,7 +574,8 @@ export class GameEngine {
     this.canvas.height = Math.floor(h * dpr);
     this.camera.setViewport(w, h);
     if (this.phase !== 'PROJECTILE_FLIGHT') {
-      this.camera.focusZone(this.phase === 'AI_TURN' ? 'ai' : 'player');
+      const f = this.phase === 'AI_TURN' ? this.ai : this.player;
+      this.camera.focusFighter(f.x, f.y, this.phase === 'AI_TURN' ? 'ai' : 'player');
     }
   };
 
@@ -578,6 +599,7 @@ export class GameEngine {
 
   private update(dtMs: number): void {
     this.arena.update(dtMs);
+    this.fog.update(dtMs);
 
     if (this.toastTimerMs > 0) {
       this.toastTimerMs = Math.max(0, this.toastTimerMs - dtMs);
@@ -607,9 +629,16 @@ export class GameEngine {
         return;
       }
 
+      if (this.selectedWeapon && this.player.isFloatingInWater) {
+        this.selectedWeapon = null;
+        this.isPointerDown = false;
+        this.aimValid = false;
+        this.pushHud(true);
+      }
+
       if (!this.selectedWeapon && !this.selectedBlock && this.moveDir !== 0) {
         this.player.move(this.moveDir);
-        this.camera.follow(this.player.x + 110, this.player.y - 60, this.camera.zoom);
+        this.camera.focusFighter(this.player.x, this.player.y, 'player');
       }
     } else if (this.phase === 'AI_TURN' && this.aiPlan) {
       this.aiActionTimerMs -= dtMs;
@@ -645,21 +674,27 @@ export class GameEngine {
       }
     }
 
-    // Water physics for fighters & blocks
-    if (this.player.applyWaterPhysics(this.arena.waterLevel)) {
-      this.weapons.spawnWaterSplash(this.player.x, this.arena.waterLevel);
+    // Local water physics for fighters & blocks
+    const pLake = this.arena.getLakeAt(this.player.x);
+    if (this.player.applyWaterPhysics(pLake, this.arena.getTerrainHeight(this.player.x)) && pLake) {
+      this.weapons.spawnWaterSplash(this.player.x, pLake.surfaceY);
     }
-    if (this.ai.applyWaterPhysics(this.arena.waterLevel)) {
-      this.weapons.spawnWaterSplash(this.ai.x, this.arena.waterLevel);
+    const aLake = this.arena.getLakeAt(this.ai.x);
+    if (this.ai.applyWaterPhysics(aLake, this.arena.getTerrainHeight(this.ai.x)) && aLake) {
+      this.weapons.spawnWaterSplash(this.ai.x, aLake.surfaceY);
     }
     for (const b of this.arena.blocks) {
-      if (b.body.position.y > this.arena.waterLevel) {
+      const bLake = this.arena.getLakeAt(b.body.position.x);
+      if (bLake && b.body.position.y > bLake.surfaceY) {
         Matter.Body.setVelocity(b.body, {
           x: b.body.velocity.x * 0.92,
           y: b.body.velocity.y * 0.9 - 0.15,
         });
       }
     }
+
+    this.particles.push(...this.player.emitBloodParticles(dtMs));
+    this.particles.push(...this.ai.emitBloodParticles(dtMs));
 
     this.player.update(dtMs);
     this.ai.update(dtMs);
@@ -771,6 +806,9 @@ export class GameEngine {
 
     this.fog.render(ctx);
 
+    // Temporarily render all fortifications above fog for experimentation
+    this.arena.renderBlocks(ctx);
+
     for (const t of this.floatingTexts) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, t.lifeMs / 350);
@@ -845,9 +883,16 @@ export class GameEngine {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, h);
 
-    // Water level line
-    ctx.fillStyle = 'rgba(14, 165, 233, 0.4)';
-    ctx.fillRect(0, this.arena.waterLevel * sy, w, h - this.arena.waterLevel * sy);
+    // Local water lakes on minimap
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.5)';
+    for (const lake of this.arena.lakes) {
+      ctx.fillRect(
+        lake.minX * sx,
+        lake.surfaceY * sy,
+        (lake.maxX - lake.minX) * sx,
+        h - lake.surfaceY * sy
+      );
+    }
 
     if (this.arena.terrainPoints.length > 1) {
       ctx.fillStyle = '#365336';
@@ -862,7 +907,6 @@ export class GameEngine {
     }
 
     for (const b of this.arena.blocks) {
-      if (b.side === 'ai' && !this.fog.isVisible(b.body.position.x, b.body.position.y)) continue;
       ctx.fillStyle = b.side === 'player' ? '#60a5fa' : '#f87171';
       ctx.fillRect(b.body.position.x * sx - 2, b.body.position.y * sy - 2, 4, 4);
     }
@@ -951,6 +995,7 @@ export class GameEngine {
       aiDamageDealt: this.ai.damageDealt,
       coins: profile.coins,
       coinDelta: this.coinDelta,
+      playerFloatingInWater: this.player.isFloatingInWater,
       bannerText: this.bannerText,
       toastText: this.toastText,
       winner: this.winner,

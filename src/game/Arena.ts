@@ -19,6 +19,12 @@ export interface TerrainPoint {
   y: number;
 }
 
+export interface Lake {
+  minX: number;
+  maxX: number;
+  surfaceY: number;
+}
+
 export interface Tree {
   x: number;
   y: number;
@@ -40,6 +46,7 @@ const TERRAIN_STEP = 24;
 export class Arena {
   public readonly world: Matter.World;
   public readonly waterLevel = 748;
+  public readonly lakes: Lake[] = [];
   public readonly terrainPoints: TerrainPoint[] = [];
   public segmentBodies: Array<Matter.Body | null> = [];
   public readonly boundaryBodies: Matter.Body[] = [];
@@ -70,10 +77,24 @@ export class Arena {
     const a3 = 7 + Math.random() * 8;
     const baseHeight = GROUND_Y - 58;
 
-    // 1 or 2 natural lake valleys away from spawns
     const lake1X = 1040 + Math.random() * 320;
+    const lake1Half = 145;
+    this.lakes.push({
+      minX: lake1X - lake1Half,
+      maxX: lake1X + lake1Half,
+      surfaceY: this.waterLevel,
+    });
+
     const hasSecondLake = Math.random() < 0.55;
-    const lake2X = Math.random() < 0.5 ? 730 + Math.random() * 80 : 1580 + Math.random() * 90;
+    const lake2X = Math.random() < 0.5 ? 730 + Math.random() * 70 : 1590 + Math.random() * 80;
+    const lake2Half = 105;
+    if (hasSecondLake) {
+      this.lakes.push({
+        minX: lake2X - lake2Half,
+        maxX: lake2X + lake2Half,
+        surfaceY: this.waterLevel,
+      });
+    }
 
     for (let x = -80; x <= WORLD_WIDTH + 80; x += TERRAIN_STEP) {
       const n1 = Math.sin(x * 0.0028 + p1) * a1;
@@ -81,15 +102,15 @@ export class Arena {
       const n3 = Math.cos(x * 0.014 + p3) * a3;
       let rawY = baseHeight + n1 + n2 + n3;
 
-      // Carve lake valleys
+      // Carve local lake valleys
       const d1 = Math.abs(x - lake1X);
-      if (d1 < 150) {
-        rawY += Math.cos((d1 / 150) * (Math.PI / 2)) * 108;
+      if (d1 < lake1Half) {
+        rawY += Math.cos((d1 / lake1Half) * (Math.PI / 2)) * 112;
       }
       if (hasSecondLake) {
         const d2 = Math.abs(x - lake2X);
-        if (d2 < 110) {
-          rawY += Math.cos((d2 / 110) * (Math.PI / 2)) * 95;
+        if (d2 < lake2Half) {
+          rawY += Math.cos((d2 / lake2Half) * (Math.PI / 2)) * 98;
         }
       }
 
@@ -124,8 +145,19 @@ export class Arena {
     return p0.y + (p1.y - p0.y) * t;
   }
 
+  public getLakeAt(x: number): Lake | null {
+    for (const lake of this.lakes) {
+      if (x >= lake.minX && x <= lake.maxX) {
+        return lake;
+      }
+    }
+    return null;
+  }
+
   public isInWater(x: number, y: number): boolean {
-    return y > this.waterLevel && y < this.getTerrainHeight(x) + 14;
+    const lake = this.getLakeAt(x);
+    if (!lake) return false;
+    return y > lake.surfaceY && y < this.getTerrainHeight(x) + 14;
   }
 
   private createSegmentBody(i: number): Matter.Body {
@@ -226,7 +258,6 @@ export class Arena {
       const norm = 1 - dist / radius;
       let carve = 0;
       if (style === 'c4') {
-        // Wide upper opening tapering into a deeper narrow bottom
         carve = maxDepth * Math.pow(norm, 1.65);
       } else if (style === 'line') {
         carve = maxDepth * Math.pow(norm, 0.9);
@@ -242,7 +273,6 @@ export class Arena {
 
     if (!modified) return;
 
-    // Rebuild only affected segments
     const segStart = Math.max(0, minIdx - 1);
     const segEnd = Math.min(this.segmentBodies.length - 1, maxIdx);
     for (let i = segStart; i <= segEnd; i++) {
@@ -255,14 +285,12 @@ export class Arena {
       Matter.World.add(this.world, next);
     }
 
-    // Wake nearby blocks so they settle into the new crater
     for (const b of this.blocks) {
       if (Math.abs(b.body.position.x - centerX) < radius + 80) {
         Matter.Sleeping.set(b.body, false);
       }
     }
 
-    // Dirt spray particles
     const count = style === 'c4' ? 18 : style === 'crater' ? 12 : 6;
     const dirt: Particle[] = [];
     for (let i = 0; i < count; i++) {
@@ -283,7 +311,6 @@ export class Arena {
     }
     this.onSpawnParticles(dirt);
 
-    // Check if trees lost their ground
     for (let i = this.trees.length - 1; i >= 0; i--) {
       const t = this.trees[i];
       const newGround = this.getTerrainHeight(t.x);
@@ -297,12 +324,12 @@ export class Arena {
     const count = 4 + Math.floor(Math.random() * 4);
     for (let i = 0; i < count; i++) {
       const x = 220 + Math.random() * (WORLD_WIDTH - 440);
-      // Avoid fighter spawn points
       if (Math.abs(x - PLAYER_ZONE.spawnX) < 120 || Math.abs(x - AI_ZONE.spawnX) < 120) {
         continue;
       }
+      if (this.getLakeAt(x)) continue;
       const y = this.getTerrainHeight(x);
-      if (y >= this.waterLevel - 10) continue; // Don't spawn underwater
+      if (y >= this.waterLevel - 12) continue;
       this.trees.push({
         x,
         y,
@@ -489,7 +516,7 @@ export class Arena {
   }
 
   public render(ctx: CanvasRenderingContext2D, isVisible: (x: number, y: number) => boolean): void {
-    // Ambient birds in the sky
+    // Ambient birds
     ctx.save();
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 2;
@@ -503,20 +530,22 @@ export class Arena {
     }
     ctx.restore();
 
-    // Water lakes (drawn behind terrain surface edges so valleys hold water naturally)
+    // Local water lakes ONLY within each lake's valley span
     ctx.save();
-    ctx.fillStyle = 'rgba(14, 165, 233, 0.48)';
-    ctx.fillRect(0, this.waterLevel, WORLD_WIDTH, WORLD_HEIGHT - this.waterLevel + 100);
-    // Animated ripple surface line
-    ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    for (let x = 0; x <= WORLD_WIDTH; x += 20) {
-      const waveY = this.waterLevel + Math.sin(x * 0.03 + this.waterTime) * 2;
-      if (x === 0) ctx.moveTo(x, waveY);
-      else ctx.lineTo(x, waveY);
+    for (const lake of this.lakes) {
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.52)';
+      ctx.fillRect(lake.minX, lake.surfaceY, lake.maxX - lake.minX, 110);
+
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let x = lake.minX; x <= lake.maxX; x += 14) {
+        const waveY = lake.surfaceY + Math.sin(x * 0.04 + this.waterTime) * 2;
+        if (x === lake.minX) ctx.moveTo(x, waveY);
+        else ctx.lineTo(x, waveY);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
     ctx.restore();
 
     // Curvy landscape polygon
@@ -553,7 +582,6 @@ export class Arena {
     for (const t of this.trees) {
       if (t.x >= 1150 && !isVisible(t.x, t.y - 30)) continue;
       ctx.save();
-      // Trunk
       ctx.fillStyle = '#78350f';
       ctx.fillRect(t.x - 4, t.y - t.height * 0.45, 8, t.height * 0.48);
 
@@ -573,13 +601,10 @@ export class Arena {
       }
       ctx.restore();
     }
+  }
 
-    // Destructible blocks
+  public renderBlocks(ctx: CanvasRenderingContext2D): void {
     for (const b of this.blocks) {
-      if (b.side === 'ai' && !isVisible(b.body.position.x, b.body.position.y)) {
-        continue;
-      }
-
       const cfg = BLOCKS[b.type];
       const hpRatio = Math.max(0, b.hp / b.maxHp);
 

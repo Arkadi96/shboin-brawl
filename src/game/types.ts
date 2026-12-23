@@ -69,6 +69,7 @@ export interface GameHudState {
   aiDamageDealt: number;
   coins: number;
   coinDelta: number;
+  playerFloatingInWater: boolean;
   bannerText: string;
   toastText: string;
   winner: Side | 'draw' | null;

@@ -1,7 +1,18 @@
 import Matter from 'matter-js';
 import { BODY_PART_MULTIPLIERS, FIGHTER_MAX_HP } from '../config/constants';
+import type { Lake } from './Arena';
 import type { EquippedSkins } from './ProfileStore';
-import type { BodyPart, FighterMeta, Side, WeaponId } from './types';
+import type { BodyPart, FighterMeta, Particle, Side, WeaponId } from './types';
+
+export type SeverablePart = 'head' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg';
+
+const STUMP_OFFSETS: Record<SeverablePart, { x: number; y: number }> = {
+  head: { x: 0, y: -19 },
+  leftArm: { x: -10, y: -12 },
+  rightArm: { x: 10, y: -12 },
+  leftLeg: { x: -6, y: 18 },
+  rightLeg: { x: 6, y: 18 },
+};
 
 export class RagdollFighter {
   public readonly side: Side;
@@ -16,8 +27,12 @@ export class RagdollFighter {
   public readonly leftLeg: Matter.Body;
   public readonly rightLeg: Matter.Body;
   public readonly parts: Matter.Body[];
-  public readonly constraints: Matter.Constraint[];
   public readonly composite: Matter.Composite;
+
+  public readonly jointMap: Record<SeverablePart, Matter.Constraint | null>;
+  public readonly severedParts = new Set<SeverablePart>();
+  private bleedingStumps: SeverablePart[] = [];
+  private bleedTimerMs = 0;
 
   public equippedSkins: EquippedSkins = {
     hat: null,
@@ -29,8 +44,10 @@ export class RagdollFighter {
   public hitFlashMs = 0;
   public stunMs = 0;
   public inWater = false;
+  public isFloatingInWater = false;
 
   private walkPhase = 0;
+  private swimPhase = 0;
   private isMovingNow = false;
   private lastJumpTime = 0;
   private recoilMs = 0;
@@ -87,17 +104,21 @@ export class RagdollFighter {
         damping: 0.25,
       });
 
-    this.constraints = [
-      joint(this.torso, { x: 0, y: -20 }, this.head, { x: 0, y: 12 }, 0.85),
-      joint(this.torso, { x: -10, y: -14 }, this.leftArm, { x: 0, y: -12 }, 0.65),
-      joint(this.torso, { x: 10, y: -14 }, this.rightArm, { x: 0, y: -12 }, 0.65),
-      joint(this.torso, { x: -6, y: 18 }, this.leftLeg, { x: 0, y: -14 }, 0.8),
-      joint(this.torso, { x: 6, y: 18 }, this.rightLeg, { x: 0, y: -14 }, 0.8),
-    ];
+    this.jointMap = {
+      head: joint(this.torso, { x: 0, y: -20 }, this.head, { x: 0, y: 12 }, 0.85),
+      leftArm: joint(this.torso, { x: -10, y: -14 }, this.leftArm, { x: 0, y: -12 }, 0.65),
+      rightArm: joint(this.torso, { x: 10, y: -14 }, this.rightArm, { x: 0, y: -12 }, 0.65),
+      leftLeg: joint(this.torso, { x: -6, y: 18 }, this.leftLeg, { x: 0, y: -14 }, 0.8),
+      rightLeg: joint(this.torso, { x: 6, y: 18 }, this.rightLeg, { x: 0, y: -14 }, 0.8),
+    };
+
+    const constraints = Object.values(this.jointMap).filter(
+      (c): c is Matter.Constraint => c !== null
+    );
 
     this.composite = Matter.Composite.create({
       bodies: this.parts,
-      constraints: this.constraints,
+      constraints,
     });
   }
 
@@ -111,6 +132,79 @@ export class RagdollFighter {
 
   public get y(): number {
     return this.torso.position.y;
+  }
+
+  public getLimbByBody(body: Matter.Body): SeverablePart | null {
+    if (body === this.head) return 'head';
+    if (body === this.leftArm) return 'leftArm';
+    if (body === this.rightArm) return 'rightArm';
+    if (body === this.leftLeg) return 'leftLeg';
+    if (body === this.rightLeg) return 'rightLeg';
+    return null;
+  }
+
+  public getIntactLimbs(): SeverablePart[] {
+    const limbs: SeverablePart[] = ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'];
+    return limbs.filter((l) => !this.severedParts.has(l));
+  }
+
+  public severPart(part: SeverablePart, impulseVel: Matter.Vector): boolean {
+    if (this.severedParts.has(part)) return false;
+    // Head can ONLY be severed on the final killing shot (fatality)
+    if (part === 'head' && this.isAlive) return false;
+
+    const constraint = this.jointMap[part];
+    if (constraint) {
+      Matter.Composite.remove(this.composite, constraint);
+      this.jointMap[part] = null;
+    }
+
+    this.severedParts.add(part);
+    this.bleedingStumps.push(part);
+
+    const body = this[part];
+    Matter.Body.setVelocity(body, {
+      x: impulseVel.x * 1.4 + (Math.random() - 0.5) * 3,
+      y: impulseVel.y * 1.2 - 4.5,
+    });
+    Matter.Body.setAngularVelocity(body, (Math.random() - 0.5) * 0.6);
+    return true;
+  }
+
+  public stopBleeding(): void {
+    this.bleedingStumps = [];
+  }
+
+  public emitBloodParticles(dtMs: number): Particle[] {
+    if (this.bleedingStumps.length === 0) return [];
+    this.bleedTimerMs += dtMs;
+    if (this.bleedTimerMs < 85) return [];
+    this.bleedTimerMs = 0;
+
+    const drops: Particle[] = [];
+    const cos = Math.cos(this.torso.angle);
+    const sin = Math.sin(this.torso.angle);
+
+    for (const part of this.bleedingStumps) {
+      const off = STUMP_OFFSETS[part];
+      const wx = this.torso.position.x + off.x * cos - off.y * sin;
+      const wy = this.torso.position.y + off.x * sin + off.y * cos;
+      for (let i = 0; i < 2; i++) {
+        drops.push({
+          x: wx + (Math.random() - 0.5) * 4,
+          y: wy + (Math.random() - 0.5) * 4,
+          vx: (Math.random() - 0.5) * 1.6,
+          vy: -0.5 + Math.random() * 1.2,
+          radius: 2 + Math.random() * 1.8,
+          color: i === 0 ? '#dc2626' : '#991b1b',
+          alpha: 0.95,
+          lifeMs: 420 + Math.random() * 220,
+          maxLifeMs: 640,
+          gravity: 0.16,
+        });
+      }
+    }
+    return drops;
   }
 
   public getWeaponOrigin(): { x: number; y: number } {
@@ -131,16 +225,22 @@ export class RagdollFighter {
     this.isMovingNow = true;
     this.walkPhase += 0.38;
 
+    const speed = this.inWater ? 3.8 : 5.4;
     Matter.Body.setVelocity(this.torso, {
-      x: dir * 5.4,
-      y: this.torso.velocity.y - 0.15,
+      x: dir * speed,
+      y: this.torso.velocity.y - (this.inWater ? 0.04 : 0.15),
     });
 
-    // Animated leg stride & arm counter-swing
     const stride = Math.sin(this.walkPhase) * 0.45;
-    Matter.Body.setAngularVelocity(this.leftLeg, (stride - this.leftLeg.angle) * 0.35);
-    Matter.Body.setAngularVelocity(this.rightLeg, (-stride - this.rightLeg.angle) * 0.35);
-    Matter.Body.setAngularVelocity(this.leftArm, (-stride * 0.7 - this.leftArm.angle) * 0.25);
+    if (!this.severedParts.has('leftLeg')) {
+      Matter.Body.setAngularVelocity(this.leftLeg, (stride - this.leftLeg.angle) * 0.35);
+    }
+    if (!this.severedParts.has('rightLeg')) {
+      Matter.Body.setAngularVelocity(this.rightLeg, (-stride - this.rightLeg.angle) * 0.35);
+    }
+    if (!this.severedParts.has('leftArm')) {
+      Matter.Body.setAngularVelocity(this.leftArm, (-stride * 0.7 - this.leftArm.angle) * 0.25);
+    }
   }
 
   public jump(terrainY?: number): boolean {
@@ -148,20 +248,34 @@ export class RagdollFighter {
     const now = performance.now();
     if (now - this.lastJumpTime < 550) return false;
 
-    const legBottomY = Math.max(this.leftLeg.position.y, this.rightLeg.position.y) + 16;
+    const legBottomY = this.getLowestFootY();
     const nearTerrain = terrainY !== undefined && legBottomY >= terrainY - 12;
     const lowVertSpeed = Math.abs(this.torso.velocity.y) < 2.8;
-    if (!nearTerrain && !lowVertSpeed) return false;
+    if (!nearTerrain && !lowVertSpeed && !this.inWater) return false;
 
     this.lastJumpTime = now;
     Matter.Body.setVelocity(this.torso, {
       x: this.torso.velocity.x * 1.1,
-      y: -13.5,
+      y: this.inWater ? -10.5 : -13.5,
     });
-    // Jump pose kick
-    Matter.Body.setAngularVelocity(this.leftArm, -0.25);
-    Matter.Body.setAngularVelocity(this.rightArm, 0.25);
+    if (!this.severedParts.has('leftArm')) {
+      Matter.Body.setAngularVelocity(this.leftArm, -0.25);
+    }
+    if (!this.severedParts.has('rightArm')) {
+      Matter.Body.setAngularVelocity(this.rightArm, 0.25);
+    }
     return true;
+  }
+
+  private getLowestFootY(): number {
+    let maxY = this.torso.position.y + 20;
+    if (!this.severedParts.has('leftLeg')) {
+      maxY = Math.max(maxY, this.leftLeg.position.y + 16);
+    }
+    if (!this.severedParts.has('rightLeg')) {
+      maxY = Math.max(maxY, this.rightLeg.position.y + 16);
+    }
+    return maxY;
   }
 
   public triggerShootRecoil(angle: number): void {
@@ -190,7 +304,6 @@ export class RagdollFighter {
     const target = hitBody ?? (part === 'head' ? this.head : this.torso);
     const whipMult = part === 'head' ? 1.45 : part === 'limb' ? 1.2 : 0.9;
 
-    // Direct velocity + spin on the exact struck body part
     Matter.Body.setVelocity(target, {
       x: target.velocity.x + impactVel.x * whipMult,
       y: target.velocity.y + impactVel.y * whipMult - 1.5,
@@ -200,7 +313,6 @@ export class RagdollFighter {
       target.angularVelocity + (impactVel.x > 0 ? 0.35 : -0.35) * whipMult
     );
 
-    // Follow-through impulse to torso so the whole body reacts naturally
     if (target !== this.torso) {
       Matter.Body.setVelocity(this.torso, {
         x: this.torso.velocity.x + impactVel.x * 0.5,
@@ -238,21 +350,29 @@ export class RagdollFighter {
     }
   }
 
-  public applyWaterPhysics(waterLevel: number): boolean {
+  public applyWaterPhysics(lake: Lake | null, terrainY: number): boolean {
     const wasInWater = this.inWater;
-    const submerged = this.torso.position.y > waterLevel - 6;
+    const submerged = lake !== null && this.torso.position.y > lake.surfaceY - 8;
     this.inWater = submerged;
 
-    if (submerged) {
+    const footY = this.getLowestFootY();
+    const touchingFloor = footY >= terrainY - 12;
+    this.isFloatingInWater = submerged && !touchingFloor;
+
+    if (submerged && lake) {
+      const targetTorsoY = lake.surfaceY + 8;
+      const depthError = this.torso.position.y - targetTorsoY;
+
       for (const part of this.parts) {
-        if (part.position.y > waterLevel) {
+        if (part.position.y > lake.surfaceY) {
           Matter.Body.setVelocity(part, {
-            x: part.velocity.x * 0.9,
-            y: part.velocity.y * 0.88 - 0.38, // gentle buoyancy
+            x: part.velocity.x * 0.88,
+            y: part.velocity.y * 0.85 - (depthError > 0 ? 0.52 : 0.16),
           });
         }
       }
     }
+
     return !wasInWater && submerged;
   }
 
@@ -269,33 +389,56 @@ export class RagdollFighter {
       return;
     }
 
-    // Reduced stabilization during stun so hits snap head/body back naturally
     const stab = this.stunMs > 0 ? 0.12 : 1.0;
 
     Matter.Body.setAngularVelocity(
       this.torso,
       this.torso.angularVelocity * (1 - 0.28 * stab) - this.torso.angle * 0.18 * stab
     );
-    Matter.Body.setAngularVelocity(
-      this.head,
-      this.head.angularVelocity * (1 - 0.3 * stab) - this.head.angle * 0.15 * stab
-    );
-
-    if (!movingThisTick && this.stunMs <= 0) {
-      // Airborne jump tuck vs standing leg alignment
-      const airborne = Math.abs(this.torso.velocity.y) > 2.4;
-      const targetLegAngle = airborne ? 0.25 : 0;
+    if (!this.severedParts.has('head')) {
       Matter.Body.setAngularVelocity(
-        this.leftLeg,
-        this.leftLeg.angularVelocity * 0.8 - (this.leftLeg.angle - targetLegAngle) * 0.08
-      );
-      Matter.Body.setAngularVelocity(
-        this.rightLeg,
-        this.rightLeg.angularVelocity * 0.8 - (this.rightLeg.angle + targetLegAngle) * 0.08
+        this.head,
+        this.head.angularVelocity * (1 - 0.3 * stab) - this.head.angle * 0.15 * stab
       );
     }
 
-    if (this.stunMs <= 0) {
+    // Swimming animation (active or idle treading water)
+    if (this.inWater && this.stunMs <= 0) {
+      this.swimPhase += dtMs * (movingThisTick ? 0.014 : 0.006);
+      const paddle = Math.sin(this.swimPhase) * (movingThisTick ? 0.65 : 0.32);
+      if (!this.severedParts.has('leftArm')) {
+        Matter.Body.setAngularVelocity(this.leftArm, (paddle - this.leftArm.angle) * 0.25);
+      }
+      if (!this.severedParts.has('rightArm')) {
+        Matter.Body.setAngularVelocity(this.rightArm, (-paddle - this.rightArm.angle) * 0.25);
+      }
+      if (!this.severedParts.has('leftLeg')) {
+        Matter.Body.setAngularVelocity(this.leftLeg, (-paddle * 0.6 - this.leftLeg.angle) * 0.2);
+      }
+      if (!this.severedParts.has('rightLeg')) {
+        Matter.Body.setAngularVelocity(this.rightLeg, (paddle * 0.6 - this.rightLeg.angle) * 0.2);
+      }
+      return;
+    }
+
+    if (!movingThisTick && this.stunMs <= 0) {
+      const airborne = Math.abs(this.torso.velocity.y) > 2.4;
+      const targetLegAngle = airborne ? 0.25 : 0;
+      if (!this.severedParts.has('leftLeg')) {
+        Matter.Body.setAngularVelocity(
+          this.leftLeg,
+          this.leftLeg.angularVelocity * 0.8 - (this.leftLeg.angle - targetLegAngle) * 0.08
+        );
+      }
+      if (!this.severedParts.has('rightLeg')) {
+        Matter.Body.setAngularVelocity(
+          this.rightLeg,
+          this.rightLeg.angularVelocity * 0.8 - (this.rightLeg.angle + targetLegAngle) * 0.08
+        );
+      }
+    }
+
+    if (this.stunMs <= 0 && !this.severedParts.has('leftLeg') && !this.severedParts.has('rightLeg')) {
       const legAvgY = (this.leftLeg.position.y + this.rightLeg.position.y) * 0.5;
       const desiredTorsoY = legAvgY - 34;
       if (this.torso.position.y > desiredTorsoY + 3 && Math.abs(this.torso.velocity.y) < 3) {
@@ -386,9 +529,24 @@ export class RagdollFighter {
       ctx.restore();
     }
 
+    // Dark-red stump markers on torso for severed parts
+    if (this.severedParts.size > 0) {
+      ctx.save();
+      ctx.translate(this.torso.position.x, this.torso.position.y);
+      ctx.rotate(this.torso.angle);
+      ctx.fillStyle = '#991b1b';
+      for (const part of this.severedParts) {
+        const off = STUMP_OFFSETS[part];
+        ctx.beginPath();
+        ctx.arc(off.x, off.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     drawRectPart(this.rightLeg, 9, 32, limbColor, 4);
 
-    // Head
+    // Head (drawn even if severed so fatality head tumbles!)
     ctx.save();
     ctx.translate(this.head.position.x, this.head.position.y);
     ctx.rotate(this.head.angle);
@@ -487,8 +645,12 @@ export class RagdollFighter {
 
     ctx.restore();
 
-    // Front arm + weapon silhouette when aiming or recoiling
-    if (this.isAlive && ((isAiming && selectedWeapon) || this.recoilMs > 0)) {
+    // Right arm / weapon
+    if (
+      this.isAlive &&
+      !this.severedParts.has('rightArm') &&
+      ((isAiming && selectedWeapon) || this.recoilMs > 0)
+    ) {
       const recoilOffset = this.recoilMs > 0 ? -Math.sin((this.recoilMs / 220) * Math.PI) * 5 : 0;
       ctx.save();
       ctx.translate(this.torso.position.x, this.torso.position.y - 10);

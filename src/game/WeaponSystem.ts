@@ -159,10 +159,11 @@ export class WeaponSystem {
       const pos = p.body.position;
       this.fog.revealCircle(pos.x, pos.y, PROJECTILE_FOG_REVEAL_RADIUS);
 
-      // Water splash & drag
-      if (!p.inWater && this.arena.isInWater(pos.x, pos.y)) {
+      // Water splash & drag (only inside local lakes)
+      const lake = this.arena.getLakeAt(pos.x);
+      if (!p.inWater && lake && this.arena.isInWater(pos.x, pos.y)) {
         p.inWater = true;
-        this.spawnWaterSplash(pos.x, this.arena.waterLevel);
+        this.spawnWaterSplash(pos.x, lake.surfaceY);
         Matter.Body.setVelocity(p.body, {
           x: p.body.velocity.x * 0.6,
           y: p.body.velocity.y * 0.55,
@@ -254,6 +255,18 @@ export class WeaponSystem {
       const dealt = victim.applyHit(fighterMeta.part, base, impactVel, other);
       this.callbacks.onDamageDealt(proj.owner, dealt);
 
+      // Severing on heavy limb hits or fatal headshots
+      const struckLimb = victim.getLimbByBody(other);
+      if (struckLimb === 'head' && !victim.isAlive) {
+        victim.severPart('head', impactVel);
+      } else if (
+        struckLimb &&
+        struckLimb !== 'head' &&
+        (proj.config.id === 'shotgun' || dealt >= 14 || Math.random() < 0.35)
+      ) {
+        victim.severPart(struckLimb, impactVel);
+      }
+
       this.callbacks.onSpawnFloatingText({
         x: pos.x,
         y: pos.y - 18,
@@ -319,6 +332,24 @@ export class WeaponSystem {
         const falloff = Math.max(0.25, 1 - dist / radius);
         const dealt = fighter.applyHit('torso', proj.config.baseDamage * falloff, { x: 0, y: 0 });
         fighter.applyExplosionImpulse(pos.x, pos.y, radius, proj.config.id === 'c4' ? 14 : 10);
+
+        // Close blast severs a random intact limb (and head on fatal C4 blast)
+        if (dist < radius * 0.72) {
+          const intact = fighter.getIntactLimbs();
+          if (intact.length > 0) {
+            const pick = intact[Math.floor(Math.random() * intact.length)];
+            fighter.severPart(pick, {
+              x: Math.sign(fighter.x - pos.x) * 6,
+              y: -5,
+            });
+          }
+        }
+        if (!fighter.isAlive && proj.config.id === 'c4') {
+          fighter.severPart('head', {
+            x: Math.sign(fighter.x - pos.x) * 7,
+            y: -7,
+          });
+        }
 
         if (side !== proj.owner) {
           this.callbacks.onDamageDealt(proj.owner, dealt);
