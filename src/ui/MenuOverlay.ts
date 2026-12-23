@@ -52,7 +52,7 @@ export class MenuOverlay {
           <div class="menu-header">
             <div>
               <h1 class="game-logo">SHBOIN BRAWL</h1>
-              <div class="menu-sub">2D Tactical Fort & Ragdoll Arena • v0.4</div>
+              <div class="menu-sub">2D Tactical Fort & Ragdoll Arena • v0.5</div>
             </div>
             <div class="coin-pill">🪙 ${profile.coins} &nbsp;•&nbsp; W ${profile.wins} / L ${profile.losses}</div>
           </div>
@@ -102,7 +102,7 @@ export class MenuOverlay {
                 const canAfford = profile.coins >= item.price;
                 return `
                   <div class="skin-card">
-                    <div class="skin-swatch" style="background:${item.previewColor}"></div>
+                    <div class="skin-preview">${this.renderSkinIconSvg(item.id)}</div>
                     <div class="skin-info">
                       <div class="skin-name">${item.name}</div>
                       <div class="skin-desc">${item.description}</div>
@@ -165,7 +165,7 @@ export class MenuOverlay {
                       const isEquipped = equippedId === item.id;
                       return `
                         <div class="skin-card">
-                          <div class="skin-swatch" style="background:${item.previewColor}"></div>
+                          <div class="skin-preview">${this.renderSkinIconSvg(item.id)}</div>
                           <div class="skin-info">
                             <div class="skin-name">${item.name}</div>
                             <div class="skin-desc">${item.description}</div>
@@ -262,5 +262,36 @@ export class MenuOverlay {
           `<button class="btn ${active === c.id ? 'active' : ''}" data-cat="${c.id}">${c.label}</button>`
       )
       .join('');
+  }
+
+  private renderSkinIconSvg(id: string): string {
+    switch (id) {
+      case 'hat_cap':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><path d="M9 22a11 11 0 0 1 22 0z" fill="#f59e0b"/><rect x="16" y="20" width="18" height="5" rx="2" fill="#d97706"/></svg>`;
+      case 'hat_bandana':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><rect x="7" y="16" width="26" height="8" rx="2" fill="#dc2626"/><path d="M8 18L2 12l3 8z" fill="#b91c1c"/></svg>`;
+      case 'hat_ushanka':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><rect x="8" y="10" width="24" height="14" rx="4" fill="#92400e"/><rect x="8" y="20" width="6" height="12" rx="2" fill="#78350f"/><rect x="26" y="20" width="6" height="12" rx="2" fill="#78350f"/></svg>`;
+      case 'hat_helmet':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><path d="M7 24a13 13 0 0 1 26 0z" fill="#64748b" stroke="#334155" stroke-width="2"/><rect x="6" y="23" width="28" height="4" rx="2" fill="#475569"/></svg>`;
+      case 'hat_crown':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><polygon points="6,29 6,13 14,20 20,9 26,20 34,13 34,29" fill="#eab308" stroke="#fef08a" stroke-width="1.5"/></svg>`;
+      case 'acc_mustache':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><path d="M6 23c3-6 9-6 14-1 5-5 11-5 14 1-4 4-9 4-14 0-5 4-10 4-14 0z" fill="#78350f"/></svg>`;
+      case 'acc_shades':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><rect x="5" y="16" width="12" height="8" rx="2" fill="#020617" stroke="#94a3b8" stroke-width="1.5"/><rect x="23" y="16" width="12" height="8" rx="2" fill="#020617" stroke="#94a3b8" stroke-width="1.5"/><line x1="17" y1="19" x2="23" y2="19" stroke="#94a3b8" stroke-width="2"/></svg>`;
+      case 'acc_visor':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><rect x="6" y="15" width="28" height="10" rx="3" fill="#06b6d4" stroke="#cffafe" stroke-width="2"/></svg>`;
+      case 'acc_cape':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><path d="M13 8h14l6 25H7z" fill="#e11d48" stroke="#fda4af" stroke-width="1.5"/></svg>`;
+      case 'outfit_camo':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><rect x="10" y="7" width="20" height="26" rx="4" fill="#4d7c0f"/><rect x="13" y="11" width="6" height="6" fill="#1a2e05"/><rect x="21" y="20" width="6" height="7" fill="#365314"/></svg>`;
+      case 'outfit_ninja':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><rect x="10" y="7" width="20" height="26" rx="4" fill="#1e293b" stroke="#475569" stroke-width="1.5"/><rect x="10" y="21" width="20" height="4" fill="#dc2626"/></svg>`;
+      case 'outfit_gold':
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><rect x="10" y="7" width="20" height="26" rx="4" fill="#eab308" stroke="#fef08a" stroke-width="2"/><rect x="14" y="11" width="12" height="18" fill="none" stroke="#fef9c3" stroke-width="1.5"/></svg>`;
+      default:
+        return `<svg viewBox="0 0 40 40" width="36" height="36"><circle cx="20" cy="20" r="10" fill="#94a3b8"/></svg>`;
+    }
   }
 }

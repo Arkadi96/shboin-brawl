@@ -641,7 +641,8 @@ export class GameEngine {
       if (this.isPointerDown && this.selectedWeapon && this.aimValid) {
         this.camera.aimView(this.player.x, this.player.y, this.player.aimAngle, this.aimPower);
       } else if (!this.selectedWeapon && !this.selectedBlock && this.moveDir !== 0) {
-        this.player.move(this.moveDir);
+        const blocked = this.isWalkBlocked(this.player, this.moveDir);
+        this.player.move(this.moveDir, blocked);
         this.camera.focusFighter(this.player.x, this.player.y, 'player');
       }
     } else if (this.phase === 'AI_TURN' && this.aiPlan) {
@@ -650,8 +651,9 @@ export class GameEngine {
         const diff = this.aiPlan.moveTargetX - this.ai.x;
         if (Math.abs(diff) > 16 && this.aiActionTimerMs > 280) {
           const dir: -1 | 1 = diff > 0 ? 1 : -1;
-          this.ai.move(dir);
-          if (Math.abs(this.ai.x - this.aiLastX) < 0.25 && Math.random() < 0.12) {
+          const blocked = this.isWalkBlocked(this.ai, dir);
+          this.ai.move(dir, blocked);
+          if (blocked || (Math.abs(this.ai.x - this.aiLastX) < 0.25 && Math.random() < 0.12)) {
             this.ai.jump(this.arena.getTerrainHeight(this.ai.x));
           }
           this.aiLastX = this.ai.x;
@@ -741,6 +743,33 @@ export class GameEngine {
       }
       t.y += t.vy;
     }
+  }
+
+  private isWalkBlocked(fighter: RagdollFighter, dir: -1 | 1): boolean {
+    if (fighter.inWater || Math.abs(fighter.torso.velocity.y) >= 2.2) {
+      return false;
+    }
+
+    // 1. Steep uphill terrain slope check
+    const curY = this.arena.getTerrainHeight(fighter.x);
+    const aheadY = this.arena.getTerrainHeight(fighter.x + dir * 24);
+    const rise = curY - aheadY; // positive means uphill
+    if (rise > 18) {
+      return true;
+    }
+
+    // 2. Destructible cover block wall check
+    for (const b of this.arena.blocks) {
+      const dx = (b.body.position.x - fighter.x) * dir;
+      if (dx >= 8 && dx <= b.width * 0.5 + 24) {
+        const blockTop = b.body.position.y - b.height * 0.5;
+        if (blockTop < fighter.torso.position.y + 24) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   private render(): void {

@@ -6,7 +6,7 @@ interface FogPuff {
   radius: number;
   phase: number;
   speedX: number;
-  speedY: number;
+  baseOpacity: number;
   opacity: number;
 }
 
@@ -22,16 +22,16 @@ export class FogOfWar {
     this.rows = Math.ceil(WORLD_HEIGHT / FOG_CELL_SIZE);
     this.grid = new Float32Array(this.cols * this.rows);
 
-    // Soft radial mist sprite
+    // Richer radial mist sprite for dense ground fog
     this.puffSprite = document.createElement('canvas');
     this.puffSprite.width = 64;
     this.puffSprite.height = 64;
     const pCtx = this.puffSprite.getContext('2d');
     if (pCtx) {
       const grad = pCtx.createRadialGradient(32, 32, 4, 32, 32, 32);
-      grad.addColorStop(0, 'rgba(148, 163, 184, 0.72)');
-      grad.addColorStop(0.55, 'rgba(100, 116, 139, 0.38)');
-      grad.addColorStop(1, 'rgba(71, 85, 105, 0)');
+      grad.addColorStop(0, 'rgba(148, 163, 184, 0.92)');
+      grad.addColorStop(0.55, 'rgba(71, 85, 105, 0.56)');
+      grad.addColorStop(1, 'rgba(51, 65, 85, 0)');
       pCtx.fillStyle = grad;
       pCtx.fillRect(0, 0, 64, 64);
     }
@@ -41,21 +41,50 @@ export class FogOfWar {
 
   private initPuffs(): void {
     this.puffs.length = 0;
-    const cols = 14;
-    const rows = 9;
     const spanW = WORLD_WIDTH - FOG_START_X;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
+
+    // 1. Dense ground/combat layer covering enemy fort & fighter (y: 450..810)
+    const groundCols = 18;
+    const groundRows = 7;
+    for (let r = 0; r < groundRows; r++) {
+      for (let c = 0; c < groundCols; c++) {
         this.puffs.push({
-          baseX: FOG_START_X + 30 + (c / (cols - 1)) * (spanW - 40) + (Math.random() - 0.5) * 45,
-          baseY: 60 + (r / (rows - 1)) * (WORLD_HEIGHT - 130) + (Math.random() - 0.5) * 40,
-          radius: 75 + Math.random() * 55,
+          baseX: FOG_START_X + 20 + (c / (groundCols - 1)) * (spanW - 20) + (Math.random() - 0.5) * 40,
+          baseY: 460 + (r / (groundRows - 1)) * 350 + (Math.random() - 0.5) * 32,
+          radius: 80 + Math.random() * 44,
           phase: Math.random() * Math.PI * 2,
-          speedX: 0.0007 + Math.random() * 0.0008,
-          speedY: 0.0005 + Math.random() * 0.0007,
+          speedX: 0.0006 + Math.random() * 0.0007,
+          baseOpacity: 1.0,
           opacity: 1,
         });
       }
+    }
+
+    // 2. Lighter upper sky & deep underground atmospheric wisps
+    const upperCols = 11;
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < upperCols; c++) {
+        this.puffs.push({
+          baseX: FOG_START_X + 30 + (c / (upperCols - 1)) * (spanW - 40) + (Math.random() - 0.5) * 50,
+          baseY: 165 + r * 115 + (Math.random() - 0.5) * 35,
+          radius: 65 + Math.random() * 40,
+          phase: Math.random() * Math.PI * 2,
+          speedX: 0.0008 + Math.random() * 0.0008,
+          baseOpacity: 0.36,
+          opacity: 1,
+        });
+      }
+    }
+    for (let c = 0; c < 10; c++) {
+      this.puffs.push({
+        baseX: FOG_START_X + 35 + (c / 9) * (spanW - 50) + (Math.random() - 0.5) * 45,
+        baseY: 840 + (Math.random() - 0.5) * 28,
+        radius: 68 + Math.random() * 34,
+        phase: Math.random() * Math.PI * 2,
+        speedX: 0.0005 + Math.random() * 0.0006,
+        baseOpacity: 0.4,
+        opacity: 1,
+      });
     }
   }
 
@@ -113,10 +142,11 @@ export class FogOfWar {
   public render(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     for (const p of this.puffs) {
-      if (p.opacity <= 0.02) continue;
-      const x = p.baseX + Math.sin(p.phase) * 28;
-      const y = p.baseY + Math.cos(p.phase * 0.85) * 14;
-      ctx.globalAlpha = p.opacity * 0.85;
+      const alpha = p.opacity * p.baseOpacity;
+      if (alpha <= 0.02) continue;
+      const x = p.baseX + Math.sin(p.phase) * 26;
+      const y = p.baseY + Math.cos(p.phase * 0.85) * 12;
+      ctx.globalAlpha = alpha;
       ctx.drawImage(this.puffSprite, x - p.radius, y - p.radius, p.radius * 2, p.radius * 2);
     }
     ctx.restore();

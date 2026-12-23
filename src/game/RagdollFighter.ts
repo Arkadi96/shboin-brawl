@@ -223,16 +223,26 @@ export class RagdollFighter {
     this.aimAngle = angle;
   }
 
-  public move(dir: -1 | 1): void {
+  public move(dir: -1 | 1, blockedOnGround = false): void {
     if (!this.isAlive) return;
     this.isMovingNow = true;
     this.lastMoveDir = dir;
     this.walkPhase += 0.38;
 
+    const airborne = Math.abs(this.torso.velocity.y) >= 2.2;
+    if (blockedOnGround && !airborne && !this.inWater) {
+      // Blocked by steep slope or cover block: player must jump to get over
+      Matter.Body.setVelocity(this.torso, {
+        x: 0,
+        y: this.torso.velocity.y,
+      });
+      return;
+    }
+
     const speed = this.inWater ? 3.8 : 5.4;
     Matter.Body.setVelocity(this.torso, {
       x: dir * speed,
-      y: this.torso.velocity.y - (this.inWater ? 0.04 : 0.15),
+      y: this.torso.velocity.y,
     });
 
     const stride = Math.sin(this.walkPhase) * 0.45;

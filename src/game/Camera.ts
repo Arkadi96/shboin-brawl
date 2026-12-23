@@ -39,13 +39,13 @@ export class Camera {
     side: Side,
     smoothTurnPan = false
   ): void {
-    const baseZoom = Math.min(1.15, Math.max(0.85, this.viewWidth / 760));
+    const baseZoom = Math.min(0.84, Math.max(0.66, this.viewWidth / 1040));
     const visWidth = this.viewWidth / baseZoom;
-    const forward = side === 'player' ? 110 : -110;
+    const forward = side === 'player' ? 140 : -140;
     const minX = Math.max(180, visWidth * 0.5 - 60);
     const maxX = Math.min(WORLD_WIDTH - 180, WORLD_WIDTH - visWidth * 0.5 + 60);
     this.targetX = Math.max(minX, Math.min(maxX, fighterX + forward));
-    this.targetY = Math.max(240, Math.min(GROUND_Y - 105, fighterY - 45));
+    this.targetY = Math.max(240, Math.min(GROUND_Y - 125, fighterY - 25));
     this.targetZoom = baseZoom;
     this.panSpeed = smoothTurnPan ? 0.0045 : 0.009;
   }
@@ -57,8 +57,8 @@ export class Camera {
     aimPower: number
   ): void {
     const p = Math.max(0, Math.min(1, aimPower));
-    const baseZoom = Math.min(1.15, Math.max(0.85, this.viewWidth / 760));
-    const minZoom = Math.max(0.42, this.viewWidth / 2050);
+    const baseZoom = Math.min(0.84, Math.max(0.66, this.viewWidth / 1040));
+    const minZoom = Math.max(0.4, this.viewWidth / 2150);
     const zoom = baseZoom - (baseZoom - minZoom) * p;
 
     const visWidth = this.viewWidth / zoom;
@@ -70,7 +70,7 @@ export class Camera {
     const minX = Math.max(180, visWidth * 0.5 - 80);
     const maxX = Math.min(WORLD_WIDTH - 180, WORLD_WIDTH - visWidth * 0.5 + 80);
     this.targetX = Math.max(minX, Math.min(maxX, fighterX + forwardOffset));
-    this.targetY = Math.max(200, Math.min(GROUND_Y - 105, fighterY - 55 - 95 * p));
+    this.targetY = Math.max(200, Math.min(GROUND_Y - 115, fighterY - 40 - 95 * p));
     this.targetZoom = zoom;
     this.panSpeed = 0.012;
   }
