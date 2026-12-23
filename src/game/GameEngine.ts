@@ -2,10 +2,13 @@ import Matter from 'matter-js';
 import { BLOCKS } from '../config/blocks';
 import {
   AI_ZONE,
+  KO_DELAY_MS,
   PLAYER_ZONE,
+  POST_ACTION_DELAY_MS,
   PREP_BUDGET,
   PREP_DURATION_SEC,
   TURN_BUDGET_BONUS,
+  TURN_INTRO_DELAY_MS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from '../config/constants';
@@ -66,7 +69,14 @@ export class GameEngine {
     c4: WEAPONS.c4.ammo,
   };
 
-  private bannerText = 'PREPARE YOUR FORT';
+  private bannerText = 'PREPARE';
+  private toastText = '';
+  private toastTimerMs = 0;
+  private phaseTimerMs = 0;
+  private pendingNextSide: Side = 'player';
+  private pendingKoWinner: Side | 'draw' = 'player';
+  private pendingKoReason = '';
+
   private winner: Side | 'draw' | null = null;
   private winReason = '';
   private coinDelta = 0;
@@ -74,7 +84,6 @@ export class GameEngine {
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
 
-  // Pointer gesture state (used for both Slingshot Shoot and Swipe Move/Jump)
   private isPointerDown = false;
   private dragStart = { x: 0, y: 0 };
   private dragCurrent = { x: 0, y: 0 };
@@ -83,7 +92,6 @@ export class GameEngine {
   private moveDir: -1 | 0 | 1 = 0;
   private jumpTriggeredInSwipe = false;
 
-  // AI active turn state
   private aiPlan: AIDecision | null = null;
   private aiActionTimerMs = 0;
   private aiMoving = false;
@@ -133,6 +141,11 @@ export class GameEngine {
     if (this.player) {
       this.player.equippedSkins = { ...this.profileStore.getProfile().equipped };
     }
+  }
+
+  private showToast(text: string, durationMs = 1200): void {
+    this.toastText = text;
+    this.toastTimerMs = durationMs;
   }
 
   public initMatch(startPaused = false): void {
@@ -194,7 +207,8 @@ export class GameEngine {
       c4: WEAPONS.c4.ammo,
     };
 
-    this.bannerText = 'PREPARE YOUR FORT';
+    this.bannerText = 'PREP';
+    this.showToast('BUILD YOUR FORT', 1500);
     this.winner = null;
     this.winReason = '';
     this.coinDelta = 0;
@@ -214,11 +228,7 @@ export class GameEngine {
     this.selectedWeapon = null;
 
     const playerStarts = Math.random() < 0.5;
-    if (playerStarts) {
-      this.beginPlayerTurn('COIN FLIP: YOU GO FIRST!');
-    } else {
-      this.beginAITurn('COIN FLIP: ENEMY GOES FIRST!');
-    }
+    this.startTurnIntro(playerStarts ? 'player' : 'ai', true);
   }
 
   public selectBlock(blockType: BlockType): void {
@@ -254,11 +264,14 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  public endPlayerTurn(): void {
+  public endPlayerTurn(timedOut = false): void {
     if (this.phase !== 'PLAYER_TURN') return;
     this.moveDir = 0;
     this.isPointerDown = false;
-    this.advanceTurn('player');
+    if (timedOut) {
+      this.showToast("TIME'S UP!", 1100);
+    }
+    this.enterPostAction('player');
   }
 
   public scrubCameraFromMinimap(normX: number): void {
@@ -272,7 +285,21 @@ export class GameEngine {
     return 'MOVE';
   }
 
-  private beginPlayerTurn(banner = 'YOUR TURN'): void {
+  private startTurnIntro(side: Side, firstTurn = false): void {
+    this.phase = 'TURN_INTRO';
+    this.activeSide = side;
+    this.phaseTimerMs = TURN_INTRO_DELAY_MS;
+    this.camera.focusZone(side, true);
+    this.bannerText = side === 'player' ? 'YOU' : 'ENEMY';
+    if (firstTurn) {
+      this.showToast(side === 'player' ? 'YOU GO FIRST!' : 'ENEMY GOES FIRST!', TURN_INTRO_DELAY_MS);
+    } else {
+      this.showToast(side === 'player' ? 'YOUR TURN' : 'ENEMY TURN', TURN_INTRO_DELAY_MS);
+    }
+    this.pushHud(true);
+  }
+
+  private beginPlayerTurn(): void {
     this.phase = 'PLAYER_TURN';
     this.activeSide = 'player';
     this.selectedBlock = null;
@@ -281,30 +308,27 @@ export class GameEngine {
     this.isPointerDown = false;
     this.budget += TURN_BUDGET_BONUS;
     this.turnTimeRemaining = this.profileStore.getProfile().settings.turnTimeSec;
-    this.bannerText = banner;
-    this.camera.focusZone('player');
+    this.bannerText = 'YOUR TURN';
     this.pushHud(true);
   }
 
-  private beginAITurn(banner = 'ENEMY TURN'): void {
+  private beginAITurn(): void {
     this.phase = 'AI_TURN';
     this.activeSide = 'ai';
     this.moveDir = 0;
     this.isPointerDown = false;
-    this.bannerText = banner;
-    this.camera.focusZone('ai');
+    this.bannerText = 'ENEMY';
 
     this.aiPlan = this.aiController.planTurn(this.ai, this.player, this.arena, this.turnNumber);
     this.aiMoving = this.aiPlan.moveTargetX !== null;
     this.aiActionTimerMs = this.aiMoving ? 950 : 650;
     this.aiLastX = this.ai.x;
-
     this.pushHud(true);
   }
 
   private executeAIShot(): void {
     if (!this.aiPlan) {
-      this.advanceTurn('ai');
+      this.enterPostAction('ai');
       return;
     }
 
@@ -319,51 +343,69 @@ export class GameEngine {
         maxLifeMs: 1000,
         scale: 1,
       });
-      this.advanceTurn('ai');
+      this.aiPlan = null;
+      this.enterPostAction('ai');
       return;
     }
 
-    // Recompute shot from AI's actual final position after moving
-    const shot = this.aiController.computeShot(this.ai.x, this.ai.y, this.player, this.turnNumber);
-    const wId = this.aiPlan.weaponId ?? shot.weaponId;
+    const shot = this.aiController.computeShot(
+      this.ai.x,
+      this.ai.y,
+      this.player,
+      this.arena,
+      this.turnNumber,
+      this.aiPlan.weaponId ?? 'arbalet'
+    );
     this.ai.setAimAngle(shot.angle);
-    this.aiController.consumeAmmo(wId);
+    this.ai.triggerShootRecoil(shot.angle);
+    this.aiController.consumeAmmo(shot.weaponId);
 
     const origin = this.ai.getWeaponOrigin();
-    this.weapons.fire('ai', wId, origin, shot.angle, shot.power);
+    this.weapons.fire('ai', shot.weaponId, origin, shot.angle, shot.power);
 
     this.phase = 'PROJECTILE_FLIGHT';
     this.postFlightSide = 'ai';
-    this.bannerText = `ENEMY FIRED ${WEAPONS[wId].shortName.toUpperCase()}`;
+    this.bannerText = WEAPONS[shot.weaponId].shortName.toUpperCase();
     this.aiPlan = null;
     this.pushHud(true);
   }
 
-  private advanceTurn(justActed: Side): void {
-    if (this.checkGameOver()) return;
-
-    this.turnNumber += 1;
-    if (justActed === 'player') {
-      this.beginAITurn();
-    } else {
-      this.beginPlayerTurn();
-    }
+  private enterPostAction(justActed: Side): void {
+    if (this.checkKO()) return;
+    this.phase = 'POST_ACTION';
+    this.phaseTimerMs = POST_ACTION_DELAY_MS;
+    this.pendingNextSide = justActed === 'player' ? 'ai' : 'player';
+    this.pushHud(true);
   }
 
-  private checkGameOver(): boolean {
+  private checkKO(): boolean {
     if (!this.player.isAlive && !this.ai.isAlive) {
-      this.finishMatch('draw', 'Double knockout!');
+      this.startKoDelay('draw', 'Double knockout!');
       return true;
     }
     if (!this.ai.isAlive) {
-      this.finishMatch('player', 'Enemy eliminated!');
+      this.startKoDelay('player', 'Enemy eliminated!');
       return true;
     }
     if (!this.player.isAlive) {
-      this.finishMatch('ai', 'You were eliminated!');
+      this.startKoDelay('ai', 'You were eliminated!');
       return true;
     }
     return false;
+  }
+
+  private startKoDelay(winner: Side | 'draw', reason: string): void {
+    this.phase = 'KO_DELAY';
+    this.phaseTimerMs = KO_DELAY_MS;
+    this.pendingKoWinner = winner;
+    this.pendingKoReason = reason;
+    this.showToast('KNOCKOUT!', KO_DELAY_MS);
+    if (winner === 'player') {
+      this.camera.follow(this.ai.x, this.ai.y - 30, 0.95, 0.005);
+    } else if (winner === 'ai') {
+      this.camera.follow(this.player.x, this.player.y - 30, 0.95, 0.005);
+    }
+    this.pushHud(true);
   }
 
   private finishMatch(winner: Side | 'draw', reason: string): void {
@@ -388,7 +430,6 @@ export class GameEngine {
       if (this.paused) return;
       const pos = getCanvasPos(e);
 
-      // PREP or BUILD mode: tap to place block
       if (
         (this.phase === 'PREP' && this.selectedBlock) ||
         (this.phase === 'PLAYER_TURN' && this.selectedBlock)
@@ -414,7 +455,6 @@ export class GameEngine {
       this.dragCurrent = getCanvasPos(e);
 
       if (this.selectedWeapon) {
-        // SHOOT mode: slingshot drag-back
         const dx = this.dragStart.x - this.dragCurrent.x;
         const dy = this.dragStart.y - this.dragCurrent.y;
         const dist = Math.hypot(dx, dy);
@@ -428,7 +468,6 @@ export class GameEngine {
           this.player.setAimAngle(Math.atan2(dy, dx));
         }
       } else if (!this.selectedBlock && this.phase === 'PLAYER_TURN') {
-        // FREE MOVE mode: swipe left/right to move, slide up to jump
         const dx = this.dragCurrent.x - this.dragStart.x;
         const dy = this.dragCurrent.y - this.dragStart.y;
 
@@ -455,11 +494,12 @@ export class GameEngine {
             this.playerAmmo[wId] -= 1;
           }
           const origin = this.player.getWeaponOrigin();
+          this.player.triggerShootRecoil(this.player.aimAngle);
           this.weapons.fire('player', wId, origin, this.player.aimAngle, this.aimPower);
           this.phase = 'PROJECTILE_FLIGHT';
           this.postFlightSide = 'player';
           this.selectedWeapon = null;
-          this.bannerText = `FIRED ${WEAPONS[wId].shortName.toUpperCase()}`;
+          this.bannerText = WEAPONS[wId].shortName.toUpperCase();
           this.pushHud(true);
         }
       }
@@ -537,38 +577,47 @@ export class GameEngine {
   };
 
   private update(dtMs: number): void {
-    // Prep countdown
+    this.arena.update(dtMs);
+
+    if (this.toastTimerMs > 0) {
+      this.toastTimerMs = Math.max(0, this.toastTimerMs - dtMs);
+      if (this.toastTimerMs === 0) {
+        this.toastText = '';
+      }
+    }
+
     if (this.phase === 'PREP') {
       this.prepTimeRemaining = Math.max(0, this.prepTimeRemaining - dtMs / 1000);
       if (this.prepTimeRemaining <= 0) {
         this.startBattleFromPrep();
       }
-    }
-
-    // Player turn timer & free-move controls
-    if (this.phase === 'PLAYER_TURN') {
+    } else if (this.phase === 'TURN_INTRO') {
+      this.phaseTimerMs -= dtMs;
+      if (this.phaseTimerMs <= 0) {
+        if (this.activeSide === 'player') {
+          this.beginPlayerTurn();
+        } else {
+          this.beginAITurn();
+        }
+      }
+    } else if (this.phase === 'PLAYER_TURN') {
       this.turnTimeRemaining = Math.max(0, this.turnTimeRemaining - dtMs / 1000);
       if (this.turnTimeRemaining <= 0) {
-        this.endPlayerTurn();
+        this.endPlayerTurn(true);
         return;
       }
 
       if (!this.selectedWeapon && !this.selectedBlock && this.moveDir !== 0) {
         this.player.move(this.moveDir);
-        // Keep camera gently following player if they walk far
         this.camera.follow(this.player.x + 110, this.player.y - 60, this.camera.zoom);
       }
-    }
-
-    // AI active movement + attack
-    if (this.phase === 'AI_TURN' && this.aiPlan) {
+    } else if (this.phase === 'AI_TURN' && this.aiPlan) {
       this.aiActionTimerMs -= dtMs;
       if (this.aiMoving && this.aiPlan.moveTargetX !== null) {
         const diff = this.aiPlan.moveTargetX - this.ai.x;
         if (Math.abs(diff) > 16 && this.aiActionTimerMs > 280) {
           const dir: -1 | 1 = diff > 0 ? 1 : -1;
           this.ai.move(dir);
-          // Jump if stuck against a block or steep hill
           if (Math.abs(this.ai.x - this.aiLastX) < 0.25 && Math.random() < 0.12) {
             this.ai.jump(this.arena.getTerrainHeight(this.ai.x));
           }
@@ -580,6 +629,35 @@ export class GameEngine {
 
       if (this.aiActionTimerMs <= 0) {
         this.executeAIShot();
+      }
+    } else if (this.phase === 'POST_ACTION') {
+      this.phaseTimerMs -= dtMs;
+      if (this.phaseTimerMs <= 0) {
+        if (!this.checkKO()) {
+          this.turnNumber += 1;
+          this.startTurnIntro(this.pendingNextSide, false);
+        }
+      }
+    } else if (this.phase === 'KO_DELAY') {
+      this.phaseTimerMs -= dtMs;
+      if (this.phaseTimerMs <= 0) {
+        this.finishMatch(this.pendingKoWinner, this.pendingKoReason);
+      }
+    }
+
+    // Water physics for fighters & blocks
+    if (this.player.applyWaterPhysics(this.arena.waterLevel)) {
+      this.weapons.spawnWaterSplash(this.player.x, this.arena.waterLevel);
+    }
+    if (this.ai.applyWaterPhysics(this.arena.waterLevel)) {
+      this.weapons.spawnWaterSplash(this.ai.x, this.arena.waterLevel);
+    }
+    for (const b of this.arena.blocks) {
+      if (b.body.position.y > this.arena.waterLevel) {
+        Matter.Body.setVelocity(b.body, {
+          x: b.body.velocity.x * 0.92,
+          y: b.body.velocity.y * 0.9 - 0.15,
+        });
       }
     }
 
@@ -593,10 +671,10 @@ export class GameEngine {
     if (this.phase === 'PROJECTILE_FLIGHT') {
       const lead = this.weapons.getLeadProjectilePosition();
       if (lead) {
-        this.camera.follow(lead.x, Math.min(lead.y, 700), 0.85);
+        this.camera.follow(lead.x, Math.min(lead.y, 700), 0.85, 0.011);
       }
       if (!this.weapons.hasActiveProjectiles) {
-        this.advanceTurn(this.postFlightSide);
+        this.enterPostAction(this.postFlightSide);
       }
     }
 
@@ -644,7 +722,6 @@ export class GameEngine {
     ctx.save();
     this.camera.applyTransform(ctx);
 
-    // Build zone highlight during PREP or BUILD
     if (
       (this.phase === 'PREP' || this.phase === 'PLAYER_TURN') &&
       this.selectedBlock !== null
@@ -713,7 +790,6 @@ export class GameEngine {
 
     ctx.restore();
 
-    // Screen-space gesture indicator
     if (this.isPointerDown && this.phase === 'PLAYER_TURN') {
       if (this.selectedWeapon) {
         ctx.save();
@@ -737,7 +813,6 @@ export class GameEngine {
         }
         ctx.restore();
       } else if (!this.selectedBlock) {
-        // Free-move joystick hint
         ctx.save();
         ctx.strokeStyle = 'rgba(96, 165, 250, 0.65)';
         ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
@@ -770,7 +845,10 @@ export class GameEngine {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, h);
 
-    // Terrain silhouette
+    // Water level line
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.4)';
+    ctx.fillRect(0, this.arena.waterLevel * sy, w, h - this.arena.waterLevel * sy);
+
     if (this.arena.terrainPoints.length > 1) {
       ctx.fillStyle = '#365336';
       ctx.beginPath();
@@ -783,20 +861,17 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // Blocks
     for (const b of this.arena.blocks) {
       if (b.side === 'ai' && !this.fog.isVisible(b.body.position.x, b.body.position.y)) continue;
       ctx.fillStyle = b.side === 'player' ? '#60a5fa' : '#f87171';
       ctx.fillRect(b.body.position.x * sx - 2, b.body.position.y * sy - 2, 4, 4);
     }
 
-    // Player dot
     ctx.fillStyle = '#3b82f6';
     ctx.beginPath();
     ctx.arc(this.player.x * sx, this.player.y * sy, 3.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // AI dot if discovered
     if (this.fog.isVisible(this.ai.x, this.ai.y) || !this.ai.isAlive) {
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
@@ -804,7 +879,6 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // Projectiles
     ctx.fillStyle = '#fde047';
     for (const p of this.weapons.projectiles) {
       ctx.beginPath();
@@ -812,13 +886,11 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // Unexplored fog tint on right half
     ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
     if (!this.fog.isVisible(AI_ZONE.spawnX, 650)) {
       ctx.fillRect(1150 * sx, 0, w - 1150 * sx, h);
     }
 
-    // Camera viewport box
     const vp = this.camera.getViewportWorldBounds();
     ctx.strokeStyle = '#fde047';
     ctx.lineWidth = 1.5;
@@ -880,6 +952,7 @@ export class GameEngine {
       coins: profile.coins,
       coinDelta: this.coinDelta,
       bannerText: this.bannerText,
+      toastText: this.toastText,
       winner: this.winner,
       winReason: this.winReason,
       canUndoPrep: this.prepPlacedBlocks.length > 0,

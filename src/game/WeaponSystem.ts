@@ -19,6 +19,7 @@ export interface ActiveProjectile {
   owner: Side;
   elapsedMs: number;
   stuck: boolean;
+  inWater: boolean;
   fuseRemainingMs: number;
   trail: Array<{ x: number; y: number }>;
   removed: boolean;
@@ -107,6 +108,7 @@ export class WeaponSystem {
         owner,
         elapsedMs: 0,
         stuck: false,
+        inWater: false,
         fuseRemainingMs: cfg.fuseMs,
         trail: [],
         removed: false,
@@ -127,7 +129,6 @@ export class WeaponSystem {
     const gy = this.engine.gravity.y * this.engine.gravity.scale;
     for (const p of this.projectiles) {
       if (p.removed || p.stuck) continue;
-      // Adjust default Matter.js gravity (1.0) to weapon's gravityScale
       const deltaG = p.config.gravityScale - 1;
       if (deltaG !== 0) {
         Matter.Body.applyForce(p.body, p.body.position, {
@@ -148,7 +149,6 @@ export class WeaponSystem {
 
       p.elapsedMs += dtMs;
 
-      // Record trail
       if (!p.stuck) {
         p.trail.push({ x: p.body.position.x, y: p.body.position.y });
         if (p.trail.length > 14) {
@@ -156,10 +156,19 @@ export class WeaponSystem {
         }
       }
 
-      // Continuous fog reveal along projectile path
-      this.fog.revealCircle(p.body.position.x, p.body.position.y, PROJECTILE_FOG_REVEAL_RADIUS);
+      const pos = p.body.position;
+      this.fog.revealCircle(pos.x, pos.y, PROJECTILE_FOG_REVEAL_RADIUS);
 
-      // Fuse countdown for F1 (always ticking) and C4 (ticks once stuck)
+      // Water splash & drag
+      if (!p.inWater && this.arena.isInWater(pos.x, pos.y)) {
+        p.inWater = true;
+        this.spawnWaterSplash(pos.x, this.arena.waterLevel);
+        Matter.Body.setVelocity(p.body, {
+          x: p.body.velocity.x * 0.6,
+          y: p.body.velocity.y * 0.55,
+        });
+      }
+
       if (p.config.isExplosive) {
         if (!p.config.isSticky || p.stuck) {
           p.fuseRemainingMs -= dtMs;
@@ -171,8 +180,6 @@ export class WeaponSystem {
         }
       }
 
-      // Out-of-bounds or safety flight timeout
-      const pos = p.body.position;
       if (
         pos.x < -200 ||
         pos.x > WORLD_WIDTH + 200 ||
@@ -203,7 +210,6 @@ export class WeaponSystem {
   }
 
   private onProjectileHit(proj: ActiveProjectile, other: Matter.Body): void {
-    // Ignore projectile-to-projectile hits
     if (other.plugin?.projectile) return;
 
     const fighterMeta = other.plugin?.fighter as FighterMeta | undefined;
@@ -211,7 +217,6 @@ export class WeaponSystem {
       return;
     }
 
-    // Sticky C4 sticks on first valid impact
     if (proj.config.isSticky) {
       if (!proj.stuck) {
         proj.stuck = true;
@@ -222,28 +227,31 @@ export class WeaponSystem {
       return;
     }
 
-    // F1 Grenade bounces until fuse expires
     if (proj.config.isExplosive) {
       return;
     }
 
-    // Direct projectile (arbalet, gun, shotgun)
     const pos = proj.body.position;
+    const vel = proj.body.velocity;
+    const len = Math.hypot(vel.x, vel.y) || 1;
+    const dirX = vel.x / len;
+    const dirY = vel.y / len;
+
     this.fog.revealCircle(pos.x, pos.y, proj.config.fogRevealRadius);
 
     if (fighterMeta) {
       const victim = this.fighters[fighterMeta.side];
-      const vel = proj.body.velocity;
-      const len = Math.hypot(vel.x, vel.y) || 1;
-      const impulse = {
-        x: (vel.x / len) * proj.config.knockback,
-        y: (vel.y / len) * proj.config.knockback - 0.015,
+      const kickSpeed = proj.config.id === 'shotgun' ? 9.5 : proj.config.id === 'arbalet' ? 7.5 : 6.2;
+      const impactVel = {
+        x: dirX * kickSpeed,
+        y: dirY * kickSpeed * 0.6 - 1.2,
       };
       const base =
         fighterMeta.part === 'head'
           ? proj.config.baseDamage * (proj.config.headshotBonus / 1.75)
           : proj.config.baseDamage;
-      const dealt = victim.applyHit(fighterMeta.part, base, impulse);
+
+      const dealt = victim.applyHit(fighterMeta.part, base, impactVel, other);
       this.callbacks.onDamageDealt(proj.owner, dealt);
 
       this.callbacks.onSpawnFloatingText({
@@ -257,11 +265,16 @@ export class WeaponSystem {
         scale: fighterMeta.part === 'head' ? 1.25 : 1,
       });
 
-      this.spawnImpactSparks(pos.x, pos.y, '#ef4444', 7);
+      this.spawnImpactSparks(pos.x, pos.y, '#ef4444', 8);
     } else if (other.plugin?.block) {
       const block = other.plugin.block as CoverBlock;
       this.arena.damageBlock(block, proj.config.blockDamage);
       this.spawnImpactSparks(pos.x, pos.y, proj.config.color, 5);
+    } else if (other.label === 'ground') {
+      // Bullets & bolts cut a narrow line/trench in the ground
+      this.arena.deformTerrain(pos.x, pos.y, 'line', dirX, dirY);
+      this.arena.damageTreesInRadius(pos.x, pos.y, 28, proj.config.blockDamage);
+      this.spawnImpactSparks(pos.x, pos.y, '#94a3b8', 5);
     } else {
       this.spawnImpactSparks(pos.x, pos.y, '#94a3b8', 5);
     }
@@ -276,7 +289,10 @@ export class WeaponSystem {
     this.fog.revealCircle(pos.x, pos.y, proj.config.fogRevealRadius);
     this.camera.triggerShake(proj.config.id === 'c4' ? 11 : 8, 280);
 
-    // Explosion particles
+    // Deform terrain (Worms-style crater or deep C4 funnel) & damage trees
+    this.arena.deformTerrain(pos.x, pos.y, proj.config.id === 'c4' ? 'c4' : 'crater', 0, 1);
+    this.arena.damageTreesInRadius(pos.x, pos.y, radius, proj.config.blockDamage);
+
     const burst: Particle[] = [];
     for (let i = 0; i < 24; i++) {
       const angle = Math.random() * Math.PI * 2;
@@ -296,20 +312,14 @@ export class WeaponSystem {
     }
     this.callbacks.onSpawnParticles(burst);
 
-    // Radial damage to fighters
     for (const side of ['player', 'ai'] as const) {
       const fighter = this.fighters[side];
       const dist = Math.hypot(fighter.x - pos.x, fighter.y - pos.y);
       if (dist <= radius) {
         const falloff = Math.max(0.25, 1 - dist / radius);
-        const dx = fighter.x - pos.x;
-        const dy = fighter.y - pos.y - 18;
-        const norm = Math.hypot(dx, dy) || 1;
-        const impulse = {
-          x: (dx / norm) * proj.config.knockback * falloff,
-          y: (dy / norm) * proj.config.knockback * falloff,
-        };
-        const dealt = fighter.applyHit('torso', proj.config.baseDamage * falloff, impulse);
+        const dealt = fighter.applyHit('torso', proj.config.baseDamage * falloff, { x: 0, y: 0 });
+        fighter.applyExplosionImpulse(pos.x, pos.y, radius, proj.config.id === 'c4' ? 14 : 10);
+
         if (side !== proj.owner) {
           this.callbacks.onDamageDealt(proj.owner, dealt);
         } else {
@@ -328,7 +338,6 @@ export class WeaponSystem {
       }
     }
 
-    // Radial damage to blocks (copy array since damageBlock may remove blocks)
     const snapshot = [...this.arena.blocks];
     for (const block of snapshot) {
       const dist = Math.hypot(block.body.position.x - pos.x, block.body.position.y - pos.y);
@@ -339,6 +348,27 @@ export class WeaponSystem {
     }
 
     this.removeProjectileBody(proj);
+  }
+
+  public spawnWaterSplash(x: number, y: number): void {
+    const droplets: Particle[] = [];
+    for (let i = 0; i < 12; i++) {
+      const angle = -Math.PI * (0.2 + Math.random() * 0.6);
+      const spd = 2 + Math.random() * 4.5;
+      droplets.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y - 2,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        radius: 2 + Math.random() * 2.5,
+        color: '#bae6fd',
+        alpha: 1,
+        lifeMs: 380 + Math.random() * 220,
+        maxLifeMs: 600,
+        gravity: 0.2,
+      });
+    }
+    this.callbacks.onSpawnParticles(droplets);
   }
 
   private spawnImpactSparks(x: number, y: number, color: string, count: number): void {
@@ -380,7 +410,6 @@ export class WeaponSystem {
 
   public render(ctx: CanvasRenderingContext2D): void {
     for (const p of this.projectiles) {
-      // Trail
       if (p.trail.length > 1) {
         ctx.save();
         ctx.strokeStyle = p.config.color;
@@ -395,7 +424,6 @@ export class WeaponSystem {
         ctx.restore();
       }
 
-      // Body
       ctx.save();
       ctx.translate(p.body.position.x, p.body.position.y);
       ctx.rotate(p.body.angle);
@@ -409,7 +437,6 @@ export class WeaponSystem {
         ctx.fillRect(-10, -2, 20, 4);
       } else if (p.config.id === 'c4') {
         ctx.fillRect(-8, -6, 16, 12);
-        // Blinking LED
         const blink = Math.floor(p.elapsedMs / 150) % 2 === 0;
         ctx.fillStyle = blink ? '#fde047' : '#991b1b';
         ctx.beginPath();

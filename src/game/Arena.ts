@@ -19,14 +19,36 @@ export interface TerrainPoint {
   y: number;
 }
 
-const TERRAIN_STEP = 40;
+export interface Tree {
+  x: number;
+  y: number;
+  height: number;
+  style: 'pine' | 'oak';
+  hp: number;
+}
+
+export interface Bird {
+  x: number;
+  y: number;
+  speed: number;
+  wingPhase: number;
+  dir: -1 | 1;
+}
+
+const TERRAIN_STEP = 24;
 
 export class Arena {
   public readonly world: Matter.World;
+  public readonly waterLevel = 748;
   public readonly terrainPoints: TerrainPoint[] = [];
-  public readonly terrainBodies: Matter.Body[] = [];
+  public segmentBodies: Array<Matter.Body | null> = [];
+  public readonly boundaryBodies: Matter.Body[] = [];
   public blocks: CoverBlock[] = [];
+  public trees: Tree[] = [];
+  public birds: Bird[] = [];
+
   private nextBlockId = 1;
+  private waterTime = 0;
   private onSpawnParticles: (particles: Particle[]) => void;
 
   constructor(world: Matter.World, onSpawnParticles: (particles: Particle[]) => void) {
@@ -34,28 +56,56 @@ export class Arena {
     this.onSpawnParticles = onSpawnParticles;
 
     this.generateRandomTerrain();
-    this.buildTerrainPhysics();
+    this.buildAllTerrainSegments();
+    this.spawnTrees();
+    this.spawnBirds();
   }
 
   private generateRandomTerrain(): void {
-    // Randomize multi-frequency sine waves for unique hilly landscapes each match
     const p1 = Math.random() * Math.PI * 2;
     const p2 = Math.random() * Math.PI * 2;
     const p3 = Math.random() * Math.PI * 2;
-    const a1 = 38 + Math.random() * 28;
-    const a2 = 18 + Math.random() * 18;
-    const a3 = 8 + Math.random() * 10;
-    const baseHeight = GROUND_Y - 45;
+    const a1 = 36 + Math.random() * 26;
+    const a2 = 16 + Math.random() * 16;
+    const a3 = 7 + Math.random() * 8;
+    const baseHeight = GROUND_Y - 58;
+
+    // 1 or 2 natural lake valleys away from spawns
+    const lake1X = 1040 + Math.random() * 320;
+    const hasSecondLake = Math.random() < 0.55;
+    const lake2X = Math.random() < 0.5 ? 730 + Math.random() * 80 : 1580 + Math.random() * 90;
 
     for (let x = -80; x <= WORLD_WIDTH + 80; x += TERRAIN_STEP) {
       const n1 = Math.sin(x * 0.0028 + p1) * a1;
       const n2 = Math.sin(x * 0.0068 + p2) * a2;
       const n3 = Math.cos(x * 0.014 + p3) * a3;
-      // Extra central ridge boost for tactical cover in no-man's land
-      const centerDist = Math.abs(x - WORLD_WIDTH / 2);
-      const centerHill = Math.max(0, 1 - centerDist / 380) * -28;
-      const rawY = baseHeight + n1 + n2 + n3 + centerHill;
-      const y = Math.max(610, Math.min(795, rawY));
+      let rawY = baseHeight + n1 + n2 + n3;
+
+      // Carve lake valleys
+      const d1 = Math.abs(x - lake1X);
+      if (d1 < 150) {
+        rawY += Math.cos((d1 / 150) * (Math.PI / 2)) * 108;
+      }
+      if (hasSecondLake) {
+        const d2 = Math.abs(x - lake2X);
+        if (d2 < 110) {
+          rawY += Math.cos((d2 / 110) * (Math.PI / 2)) * 95;
+        }
+      }
+
+      // Keep spawn areas elevated & dry (y <= 705)
+      const distPlayer = Math.abs(x - PLAYER_ZONE.spawnX);
+      if (distPlayer < 160) {
+        const blend = 1 - distPlayer / 160;
+        rawY = rawY * (1 - blend * 0.75) + 695 * (blend * 0.75);
+      }
+      const distAi = Math.abs(x - AI_ZONE.spawnX);
+      if (distAi < 160) {
+        const blend = 1 - distAi / 160;
+        rawY = rawY * (1 - blend * 0.75) + 695 * (blend * 0.75);
+      }
+
+      const y = Math.max(595, Math.min(820, rawY));
       this.terrainPoints.push({ x, y });
     }
   }
@@ -74,34 +124,44 @@ export class Arena {
     return p0.y + (p1.y - p0.y) * t;
   }
 
-  private buildTerrainPhysics(): void {
+  public isInWater(x: number, y: number): boolean {
+    return y > this.waterLevel && y < this.getTerrainHeight(x) + 14;
+  }
+
+  private createSegmentBody(i: number): Matter.Body {
+    const p0 = this.terrainPoints[i];
+    const p1 = this.terrainPoints[i + 1];
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
     const thickness = 220;
+
+    const nx = -dy / len;
+    const ny = dx / len;
+    const cx = (p0.x + p1.x) * 0.5 + nx * (thickness * 0.5);
+    const cy = (p0.y + p1.y) * 0.5 + ny * (thickness * 0.5);
+
+    return Matter.Bodies.rectangle(cx, cy, len + 4, thickness, {
+      isStatic: true,
+      angle,
+      friction: 0.9,
+      frictionStatic: 1.0,
+      restitution: 0.08,
+      label: 'ground',
+    });
+  }
+
+  private buildAllTerrainSegments(): void {
+    this.segmentBodies = [];
+    const toAdd: Matter.Body[] = [];
+
     for (let i = 0; i < this.terrainPoints.length - 1; i++) {
-      const p0 = this.terrainPoints[i];
-      const p1 = this.terrainPoints[i + 1];
-      const dx = p1.x - p0.x;
-      const dy = p1.y - p0.y;
-      const len = Math.hypot(dx, dy);
-      const angle = Math.atan2(dy, dx);
-
-      // Normal pointing downward into the earth
-      const nx = -dy / len;
-      const ny = dx / len;
-      const cx = (p0.x + p1.x) * 0.5 + nx * (thickness * 0.5);
-      const cy = (p0.y + p1.y) * 0.5 + ny * (thickness * 0.5);
-
-      const seg = Matter.Bodies.rectangle(cx, cy, len + 4, thickness, {
-        isStatic: true,
-        angle,
-        friction: 0.9,
-        frictionStatic: 1.0,
-        restitution: 0.08,
-        label: 'ground',
-      });
-      this.terrainBodies.push(seg);
+      const seg = this.createSegmentBody(i);
+      this.segmentBodies.push(seg);
+      toAdd.push(seg);
     }
 
-    // Safety bottom floor & side boundary walls
     const bottomFloor = Matter.Bodies.rectangle(
       WORLD_WIDTH / 2,
       WORLD_HEIGHT + 160,
@@ -121,8 +181,194 @@ export class Arena {
       { isStatic: true, label: 'wall' }
     );
 
-    this.terrainBodies.push(bottomFloor, leftWall, rightWall);
-    Matter.World.add(this.world, this.terrainBodies);
+    this.boundaryBodies.push(bottomFloor, leftWall, rightWall);
+    Matter.World.add(this.world, [...toAdd, ...this.boundaryBodies]);
+  }
+
+  public deformTerrain(
+    impactX: number,
+    _impactY: number,
+    style: 'line' | 'crater' | 'c4',
+    dirX = 0,
+    _dirY = 1
+  ): void {
+    if (this.terrainPoints.length < 2) return;
+    const firstX = this.terrainPoints[0].x;
+
+    let radius = 34;
+    let maxDepth = 22;
+    let centerX = impactX;
+
+    if (style === 'line') {
+      radius = 34;
+      maxDepth = 24;
+      centerX = impactX + Math.sign(dirX) * 10;
+    } else if (style === 'crater') {
+      radius = 68;
+      maxDepth = 46;
+    } else if (style === 'c4') {
+      radius = 112;
+      maxDepth = 90;
+    }
+
+    const minIdx = Math.max(0, Math.floor((centerX - radius - firstX) / TERRAIN_STEP));
+    const maxIdx = Math.min(
+      this.terrainPoints.length - 1,
+      Math.ceil((centerX + radius - firstX) / TERRAIN_STEP)
+    );
+
+    let modified = false;
+    for (let i = minIdx; i <= maxIdx; i++) {
+      const pt = this.terrainPoints[i];
+      const dist = Math.abs(pt.x - centerX);
+      if (dist >= radius) continue;
+
+      const norm = 1 - dist / radius;
+      let carve = 0;
+      if (style === 'c4') {
+        // Wide upper opening tapering into a deeper narrow bottom
+        carve = maxDepth * Math.pow(norm, 1.65);
+      } else if (style === 'line') {
+        carve = maxDepth * Math.pow(norm, 0.9);
+      } else {
+        carve = maxDepth * Math.sqrt(Math.max(0, 1 - (dist / radius) * (dist / radius)));
+      }
+
+      if (carve > 1) {
+        pt.y = Math.min(WORLD_HEIGHT - 16, pt.y + carve);
+        modified = true;
+      }
+    }
+
+    if (!modified) return;
+
+    // Rebuild only affected segments
+    const segStart = Math.max(0, minIdx - 1);
+    const segEnd = Math.min(this.segmentBodies.length - 1, maxIdx);
+    for (let i = segStart; i <= segEnd; i++) {
+      const old = this.segmentBodies[i];
+      if (old) {
+        Matter.World.remove(this.world, old);
+      }
+      const next = this.createSegmentBody(i);
+      this.segmentBodies[i] = next;
+      Matter.World.add(this.world, next);
+    }
+
+    // Wake nearby blocks so they settle into the new crater
+    for (const b of this.blocks) {
+      if (Math.abs(b.body.position.x - centerX) < radius + 80) {
+        Matter.Sleeping.set(b.body, false);
+      }
+    }
+
+    // Dirt spray particles
+    const count = style === 'c4' ? 18 : style === 'crater' ? 12 : 6;
+    const dirt: Particle[] = [];
+    for (let i = 0; i < count; i++) {
+      const angle = -Math.PI * (0.15 + Math.random() * 0.7);
+      const spd = 2 + Math.random() * (style === 'c4' ? 6.5 : 4.2);
+      dirt.push({
+        x: centerX + (Math.random() - 0.5) * radius * 0.6,
+        y: this.getTerrainHeight(centerX) - 6,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 1.5,
+        radius: 2.5 + Math.random() * 3.5,
+        color: i % 2 === 0 ? '#5c4033' : '#4d6b41',
+        alpha: 1,
+        lifeMs: 400 + Math.random() * 250,
+        maxLifeMs: 650,
+        gravity: 0.2,
+      });
+    }
+    this.onSpawnParticles(dirt);
+
+    // Check if trees lost their ground
+    for (let i = this.trees.length - 1; i >= 0; i--) {
+      const t = this.trees[i];
+      const newGround = this.getTerrainHeight(t.x);
+      if (newGround > t.y + 18) {
+        this.destroyTree(i);
+      }
+    }
+  }
+
+  private spawnTrees(): void {
+    const count = 4 + Math.floor(Math.random() * 4);
+    for (let i = 0; i < count; i++) {
+      const x = 220 + Math.random() * (WORLD_WIDTH - 440);
+      // Avoid fighter spawn points
+      if (Math.abs(x - PLAYER_ZONE.spawnX) < 120 || Math.abs(x - AI_ZONE.spawnX) < 120) {
+        continue;
+      }
+      const y = this.getTerrainHeight(x);
+      if (y >= this.waterLevel - 10) continue; // Don't spawn underwater
+      this.trees.push({
+        x,
+        y,
+        height: 46 + Math.random() * 28,
+        style: Math.random() < 0.55 ? 'pine' : 'oak',
+        hp: 40,
+      });
+    }
+  }
+
+  private spawnBirds(): void {
+    for (let i = 0; i < 3; i++) {
+      const dir: -1 | 1 = Math.random() < 0.5 ? 1 : -1;
+      this.birds.push({
+        x: Math.random() * WORLD_WIDTH,
+        y: 80 + Math.random() * 170,
+        speed: 0.045 + Math.random() * 0.045,
+        wingPhase: Math.random() * Math.PI * 2,
+        dir,
+      });
+    }
+  }
+
+  public damageTreesInRadius(x: number, y: number, radius: number, dmg: number): void {
+    for (let i = this.trees.length - 1; i >= 0; i--) {
+      const t = this.trees[i];
+      if (Math.hypot(t.x - x, t.y - t.height * 0.5 - y) <= radius) {
+        t.hp -= dmg;
+        if (t.hp <= 0) {
+          this.destroyTree(i);
+        }
+      }
+    }
+  }
+
+  private destroyTree(index: number): void {
+    const t = this.trees[index];
+    this.trees.splice(index, 1);
+    const leaves: Particle[] = [];
+    for (let i = 0; i < 12; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 1.5 + Math.random() * 4;
+      leaves.push({
+        x: t.x + (Math.random() - 0.5) * 20,
+        y: t.y - t.height * (0.3 + Math.random() * 0.6),
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 1.5,
+        radius: 3 + Math.random() * 3,
+        color: i % 3 === 0 ? '#78350f' : '#22c55e',
+        alpha: 1,
+        lifeMs: 500 + Math.random() * 300,
+        maxLifeMs: 800,
+        gravity: 0.12,
+      });
+    }
+    this.onSpawnParticles(leaves);
+  }
+
+  public update(dtMs: number): void {
+    this.waterTime += dtMs * 0.004;
+    for (const b of this.birds) {
+      b.x += b.dir * b.speed * dtMs;
+      b.wingPhase += dtMs * 0.012;
+      if (b.dir > 0 && b.x > WORLD_WIDTH + 60) b.x = -60;
+      if (b.dir < 0 && b.x < -60) b.x = WORLD_WIDTH + 60;
+    }
   }
 
   public canPlaceBlock(
@@ -243,6 +489,36 @@ export class Arena {
   }
 
   public render(ctx: CanvasRenderingContext2D, isVisible: (x: number, y: number) => boolean): void {
+    // Ambient birds in the sky
+    ctx.save();
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    for (const b of this.birds) {
+      const wingY = Math.sin(b.wingPhase) * 5;
+      ctx.beginPath();
+      ctx.moveTo(b.x - 8, b.y + wingY);
+      ctx.quadraticCurveTo(b.x - 3, b.y - 4, b.x, b.y);
+      ctx.quadraticCurveTo(b.x + 3, b.y - 4, b.x + 8, b.y + wingY);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Water lakes (drawn behind terrain surface edges so valleys hold water naturally)
+    ctx.save();
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.48)';
+    ctx.fillRect(0, this.waterLevel, WORLD_WIDTH, WORLD_HEIGHT - this.waterLevel + 100);
+    // Animated ripple surface line
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (let x = 0; x <= WORLD_WIDTH; x += 20) {
+      const waveY = this.waterLevel + Math.sin(x * 0.03 + this.waterTime) * 2;
+      if (x === 0) ctx.moveTo(x, waveY);
+      else ctx.lineTo(x, waveY);
+    }
+    ctx.stroke();
+    ctx.restore();
+
     // Curvy landscape polygon
     if (this.terrainPoints.length > 1) {
       const grad = ctx.createLinearGradient(0, 600, 0, WORLD_HEIGHT + 120);
@@ -261,7 +537,6 @@ export class Arena {
       ctx.closePath();
       ctx.fill();
 
-      // Grassy surface ridge
       ctx.strokeStyle = '#5a824e';
       ctx.lineWidth = 10;
       ctx.lineJoin = 'round';
@@ -271,6 +546,31 @@ export class Arena {
         else ctx.lineTo(pt.x, pt.y + 3);
       });
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // Ambient trees
+    for (const t of this.trees) {
+      if (t.x >= 1150 && !isVisible(t.x, t.y - 30)) continue;
+      ctx.save();
+      // Trunk
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(t.x - 4, t.y - t.height * 0.45, 8, t.height * 0.48);
+
+      if (t.style === 'pine') {
+        ctx.fillStyle = '#15803d';
+        ctx.beginPath();
+        ctx.moveTo(t.x, t.y - t.height);
+        ctx.lineTo(t.x - 18, t.y - t.height * 0.35);
+        ctx.lineTo(t.x + 18, t.y - t.height * 0.35);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#16a34a';
+        ctx.beginPath();
+        ctx.arc(t.x, t.y - t.height * 0.65, t.height * 0.32, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 

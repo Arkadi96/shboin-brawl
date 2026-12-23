@@ -21,6 +21,10 @@ export const TURN_BUDGET_BONUS = 25;
 export const DEFAULT_TURN_DURATION_SEC = 20;
 export const FIGHTER_MAX_HP = 100;
 
+export const TURN_INTRO_DELAY_MS = 950;
+export const POST_ACTION_DELAY_MS = 1400;
+export const KO_DELAY_MS = 2200;
+
 export const STARTING_COINS = 250;
 export const WIN_REWARD_COINS = 100;
 export const LOSS_PENALTY_COINS = 40;

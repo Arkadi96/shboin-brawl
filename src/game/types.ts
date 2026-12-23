@@ -2,9 +2,12 @@ export type AppScreen = 'MENU' | 'STORE' | 'COLLECTION' | 'SETTINGS' | 'GAME';
 
 export type GamePhase =
   | 'PREP'
+  | 'TURN_INTRO'
   | 'PLAYER_TURN'
   | 'PROJECTILE_FLIGHT'
+  | 'POST_ACTION'
   | 'AI_TURN'
+  | 'KO_DELAY'
   | 'GAME_OVER';
 
 export type ActiveTool = 'MOVE' | 'BUILD' | 'SHOOT';
@@ -67,6 +70,7 @@ export interface GameHudState {
   coins: number;
   coinDelta: number;
   bannerText: string;
+  toastText: string;
   winner: Side | 'draw' | null;
   winReason: string;
   canUndoPrep: boolean;

@@ -17,7 +17,7 @@ export class HUD {
   private aiHpFill: HTMLElement | null = null;
   private aiDmgText: HTMLElement | null = null;
   private bannerTitle: HTMLElement | null = null;
-  private bannerSub: HTMLElement | null = null;
+  private toastEl: HTMLElement | null = null;
   private prepTimerEl: HTMLElement | null = null;
   private minimapWrap: HTMLElement | null = null;
   private minimapCollapseTimer: number | null = null;
@@ -71,14 +71,24 @@ export class HUD {
     }
     if (this.aiDmgText) this.aiDmgText.textContent = `DMG: ${state.aiDamageDealt}`;
 
-    if (this.bannerTitle) this.bannerTitle.textContent = state.bannerText;
-    if (this.bannerSub) {
+    if (this.bannerTitle) {
       if (state.phase === 'PREP') {
-        this.bannerSub.textContent = `Prep • ${state.prepTimeRemaining}s`;
+        this.bannerTitle.textContent = `${state.prepTimeRemaining}`;
+        this.bannerTitle.className = `timer-num ${state.prepTimeRemaining <= 5 ? 'urgent' : ''}`;
       } else if (state.phase === 'PLAYER_TURN') {
-        this.bannerSub.textContent = `Turn ${state.turnNumber} • ${state.turnTimeRemaining}s`;
+        this.bannerTitle.textContent = `${state.turnTimeRemaining}`;
+        this.bannerTitle.className = `timer-num ${state.turnTimeRemaining <= 5 ? 'urgent' : ''}`;
       } else {
-        this.bannerSub.textContent = `Turn ${state.turnNumber}`;
+        this.bannerTitle.textContent = state.bannerText;
+        this.bannerTitle.className = 'timer-label';
+      }
+    }
+    if (this.toastEl) {
+      if (state.toastText) {
+        this.toastEl.textContent = state.toastText;
+        this.toastEl.classList.add('visible');
+      } else {
+        this.toastEl.classList.remove('visible');
       }
     }
     if (this.prepTimerEl) {
@@ -104,10 +114,7 @@ export class HUD {
 
     const center = document.createElement('div');
     center.className = 'center-banner';
-    center.innerHTML = `
-      <div class="banner-title" data-el="b-title"></div>
-      <div class="banner-sub" data-el="b-sub"></div>
-    `;
+    center.innerHTML = `<div class="timer-num" data-el="b-title"></div>`;
 
     const rightGroup = document.createElement('div');
     rightGroup.className = 'top-right-group';
@@ -136,7 +143,11 @@ export class HUD {
     this.aiHpFill = aiCard.querySelector('[data-el="a-fill"]');
     this.aiDmgText = aiCard.querySelector('[data-el="a-dmg"]');
     this.bannerTitle = center.querySelector('[data-el="b-title"]');
-    this.bannerSub = center.querySelector('[data-el="b-sub"]');
+
+    const toast = document.createElement('div');
+    toast.className = 'turn-toast';
+    this.toastEl = toast;
+    this.root.appendChild(toast);
 
     // BOTTOM ROW (Controls + Collapsible Mini-Map)
     const bottomRow = document.createElement('div');

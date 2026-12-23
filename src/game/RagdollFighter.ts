@@ -27,8 +27,14 @@ export class RagdollFighter {
 
   public aimAngle: number;
   public hitFlashMs = 0;
-  private walkCycle = 0;
+  public stunMs = 0;
+  public inWater = false;
+
+  private walkPhase = 0;
+  private isMovingNow = false;
   private lastJumpTime = 0;
+  private recoilMs = 0;
+  private muzzleFlashMs = 0;
 
   constructor(side: Side, spawnX: number, spawnGroundY: number) {
     this.side = side;
@@ -122,14 +128,19 @@ export class RagdollFighter {
 
   public move(dir: -1 | 1): void {
     if (!this.isAlive) return;
-    this.walkCycle += 0.45;
+    this.isMovingNow = true;
+    this.walkPhase += 0.38;
+
     Matter.Body.setVelocity(this.torso, {
       x: dir * 5.4,
-      y: this.torso.velocity.y - 0.15, // gentle uphill slope assist
+      y: this.torso.velocity.y - 0.15,
     });
-    const swing = Math.sin(this.walkCycle) * 0.004;
-    Matter.Body.applyForce(this.leftLeg, this.leftLeg.position, { x: dir * 0.0018 + swing, y: 0 });
-    Matter.Body.applyForce(this.rightLeg, this.rightLeg.position, { x: dir * 0.0018 - swing, y: 0 });
+
+    // Animated leg stride & arm counter-swing
+    const stride = Math.sin(this.walkPhase) * 0.45;
+    Matter.Body.setAngularVelocity(this.leftLeg, (stride - this.leftLeg.angle) * 0.35);
+    Matter.Body.setAngularVelocity(this.rightLeg, (-stride - this.rightLeg.angle) * 0.35);
+    Matter.Body.setAngularVelocity(this.leftArm, (-stride * 0.7 - this.leftArm.angle) * 0.25);
   }
 
   public jump(terrainY?: number): boolean {
@@ -147,55 +158,149 @@ export class RagdollFighter {
       x: this.torso.velocity.x * 1.1,
       y: -13.5,
     });
+    // Jump pose kick
+    Matter.Body.setAngularVelocity(this.leftArm, -0.25);
+    Matter.Body.setAngularVelocity(this.rightArm, 0.25);
     return true;
   }
 
-  public applyHit(part: BodyPart, baseDamage: number, impulse: Matter.Vector): number {
+  public triggerShootRecoil(angle: number): void {
+    this.recoilMs = 220;
+    this.muzzleFlashMs = 90;
+    const kickX = -Math.cos(angle) * 2.2;
+    const kickY = -Math.sin(angle) * 1.2;
+    Matter.Body.setVelocity(this.torso, {
+      x: this.torso.velocity.x + kickX,
+      y: this.torso.velocity.y + kickY,
+    });
+  }
+
+  public applyHit(
+    part: BodyPart,
+    baseDamage: number,
+    impactVel: Matter.Vector,
+    hitBody?: Matter.Body
+  ): number {
     const mult = BODY_PART_MULTIPLIERS[part];
     const finalDamage = Math.max(1, Math.round(baseDamage * mult));
     this.hp = Math.max(0, this.hp - finalDamage);
     this.hitFlashMs = 180;
+    this.stunMs = part === 'head' ? 580 : 380;
 
-    const targetBody = part === 'head' ? this.head : this.torso;
-    Matter.Body.applyForce(targetBody, targetBody.position, impulse);
+    const target = hitBody ?? (part === 'head' ? this.head : this.torso);
+    const whipMult = part === 'head' ? 1.45 : part === 'limb' ? 1.2 : 0.9;
+
+    // Direct velocity + spin on the exact struck body part
+    Matter.Body.setVelocity(target, {
+      x: target.velocity.x + impactVel.x * whipMult,
+      y: target.velocity.y + impactVel.y * whipMult - 1.5,
+    });
+    Matter.Body.setAngularVelocity(
+      target,
+      target.angularVelocity + (impactVel.x > 0 ? 0.35 : -0.35) * whipMult
+    );
+
+    // Follow-through impulse to torso so the whole body reacts naturally
+    if (target !== this.torso) {
+      Matter.Body.setVelocity(this.torso, {
+        x: this.torso.velocity.x + impactVel.x * 0.5,
+        y: this.torso.velocity.y + impactVel.y * 0.35 - 0.8,
+      });
+    }
 
     return finalDamage;
   }
 
-  public update(dtMs: number): void {
-    if (this.hitFlashMs > 0) {
-      this.hitFlashMs = Math.max(0, this.hitFlashMs - dtMs);
+  public applyExplosionImpulse(
+    originX: number,
+    originY: number,
+    radius: number,
+    strength: number
+  ): void {
+    const dist = Math.hypot(this.x - originX, this.y - originY);
+    if (dist > radius) return;
+    const falloff = Math.max(0.25, 1 - dist / radius);
+    this.stunMs = Math.max(this.stunMs, 650);
+
+    for (const part of this.parts) {
+      const dx = part.position.x - originX;
+      const dy = part.position.y - originY - 14;
+      const len = Math.hypot(dx, dy) || 1;
+      const push = strength * falloff;
+      Matter.Body.setVelocity(part, {
+        x: part.velocity.x + (dx / len) * push,
+        y: part.velocity.y + (dy / len) * push - 2.5 * falloff,
+      });
+      Matter.Body.setAngularVelocity(
+        part,
+        part.angularVelocity + (Math.random() - 0.5) * 0.45 * falloff
+      );
     }
+  }
+
+  public applyWaterPhysics(waterLevel: number): boolean {
+    const wasInWater = this.inWater;
+    const submerged = this.torso.position.y > waterLevel - 6;
+    this.inWater = submerged;
+
+    if (submerged) {
+      for (const part of this.parts) {
+        if (part.position.y > waterLevel) {
+          Matter.Body.setVelocity(part, {
+            x: part.velocity.x * 0.9,
+            y: part.velocity.y * 0.88 - 0.38, // gentle buoyancy
+          });
+        }
+      }
+    }
+    return !wasInWater && submerged;
+  }
+
+  public update(dtMs: number): void {
+    if (this.hitFlashMs > 0) this.hitFlashMs = Math.max(0, this.hitFlashMs - dtMs);
+    if (this.stunMs > 0) this.stunMs = Math.max(0, this.stunMs - dtMs);
+    if (this.recoilMs > 0) this.recoilMs = Math.max(0, this.recoilMs - dtMs);
+    if (this.muzzleFlashMs > 0) this.muzzleFlashMs = Math.max(0, this.muzzleFlashMs - dtMs);
+
+    const movingThisTick = this.isMovingNow;
+    this.isMovingNow = false;
 
     if (!this.isAlive) {
       return;
     }
 
-    const torsoAngle = this.torso.angle;
+    // Reduced stabilization during stun so hits snap head/body back naturally
+    const stab = this.stunMs > 0 ? 0.12 : 1.0;
+
     Matter.Body.setAngularVelocity(
       this.torso,
-      this.torso.angularVelocity * 0.72 - torsoAngle * 0.18
+      this.torso.angularVelocity * (1 - 0.28 * stab) - this.torso.angle * 0.18 * stab
     );
-
-    const headAngle = this.head.angle;
     Matter.Body.setAngularVelocity(
       this.head,
-      this.head.angularVelocity * 0.7 - headAngle * 0.15
+      this.head.angularVelocity * (1 - 0.3 * stab) - this.head.angle * 0.15 * stab
     );
 
-    Matter.Body.setAngularVelocity(
-      this.leftLeg,
-      this.leftLeg.angularVelocity * 0.8 - this.leftLeg.angle * 0.08
-    );
-    Matter.Body.setAngularVelocity(
-      this.rightLeg,
-      this.rightLeg.angularVelocity * 0.8 - this.rightLeg.angle * 0.08
-    );
+    if (!movingThisTick && this.stunMs <= 0) {
+      // Airborne jump tuck vs standing leg alignment
+      const airborne = Math.abs(this.torso.velocity.y) > 2.4;
+      const targetLegAngle = airborne ? 0.25 : 0;
+      Matter.Body.setAngularVelocity(
+        this.leftLeg,
+        this.leftLeg.angularVelocity * 0.8 - (this.leftLeg.angle - targetLegAngle) * 0.08
+      );
+      Matter.Body.setAngularVelocity(
+        this.rightLeg,
+        this.rightLeg.angularVelocity * 0.8 - (this.rightLeg.angle + targetLegAngle) * 0.08
+      );
+    }
 
-    const legAvgY = (this.leftLeg.position.y + this.rightLeg.position.y) * 0.5;
-    const desiredTorsoY = legAvgY - 34;
-    if (this.torso.position.y > desiredTorsoY + 3 && Math.abs(this.torso.velocity.y) < 3) {
-      Matter.Body.applyForce(this.torso, this.torso.position, { x: 0, y: -0.0045 });
+    if (this.stunMs <= 0) {
+      const legAvgY = (this.leftLeg.position.y + this.rightLeg.position.y) * 0.5;
+      const desiredTorsoY = legAvgY - 34;
+      if (this.torso.position.y > desiredTorsoY + 3 && Math.abs(this.torso.velocity.y) < 3) {
+        Matter.Body.applyForce(this.torso, this.torso.position, { x: 0, y: -0.0045 });
+      }
     }
   }
 
@@ -240,7 +345,6 @@ export class RagdollFighter {
       ctx.restore();
     };
 
-    // Hero cape behind torso
     if (this.equippedSkins.accessory === 'acc_cape') {
       ctx.save();
       ctx.translate(this.torso.position.x, this.torso.position.y - 14);
@@ -259,14 +363,10 @@ export class RagdollFighter {
       ctx.restore();
     }
 
-    // Back limbs
     drawRectPart(this.leftLeg, 9, 32, limbColor, 4);
     drawRectPart(this.leftArm, 8, 28, secondary, 4);
-
-    // Torso
     drawRectPart(this.torso, 20, 38, primary, 5);
 
-    // Outfit details on torso
     if (outfit) {
       ctx.save();
       ctx.translate(this.torso.position.x, this.torso.position.y);
@@ -286,10 +386,9 @@ export class RagdollFighter {
       ctx.restore();
     }
 
-    // Front leg
     drawRectPart(this.rightLeg, 9, 32, limbColor, 4);
 
-    // Head + Hats + Face Accessories
+    // Head
     ctx.save();
     ctx.translate(this.head.position.x, this.head.position.y);
     ctx.rotate(this.head.angle);
@@ -301,13 +400,11 @@ export class RagdollFighter {
     ctx.fill();
     ctx.stroke();
 
-    // Default headband if no hat
     if (!this.equippedSkins.hat) {
       ctx.fillStyle = primary;
       ctx.fillRect(-12, -8, 24, 5);
     }
 
-    // Eye
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     if (this.isAlive) {
@@ -322,7 +419,6 @@ export class RagdollFighter {
       ctx.stroke();
     }
 
-    // Face accessories
     const acc = this.equippedSkins.accessory;
     if (acc === 'acc_shades') {
       ctx.fillStyle = '#020617';
@@ -341,7 +437,6 @@ export class RagdollFighter {
       ctx.fill();
     }
 
-    // Hats
     const hat = this.equippedSkins.hat;
     if (hat === 'hat_cap') {
       ctx.fillStyle = '#f59e0b';
@@ -392,11 +487,14 @@ export class RagdollFighter {
 
     ctx.restore();
 
-    // Front arm + weapon silhouette when aiming
-    if (this.isAlive && isAiming && selectedWeapon) {
+    // Front arm + weapon silhouette when aiming or recoiling
+    if (this.isAlive && ((isAiming && selectedWeapon) || this.recoilMs > 0)) {
+      const recoilOffset = this.recoilMs > 0 ? -Math.sin((this.recoilMs / 220) * Math.PI) * 5 : 0;
       ctx.save();
       ctx.translate(this.torso.position.x, this.torso.position.y - 10);
       ctx.rotate(this.aimAngle);
+      ctx.translate(recoilOffset, 0);
+
       ctx.fillStyle = primary;
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 1.5;
@@ -405,20 +503,29 @@ export class RagdollFighter {
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle =
-        selectedWeapon === 'c4' ? '#e63946' : selectedWeapon === 'f1' ? '#5a8f49' : '#cbd5e1';
-      if (selectedWeapon === 'arbalet') {
-        ctx.fillRect(18, -2, 16, 4);
-        ctx.strokeStyle = '#e2b76b';
+      if (selectedWeapon) {
+        ctx.fillStyle =
+          selectedWeapon === 'c4' ? '#e63946' : selectedWeapon === 'f1' ? '#5a8f49' : '#cbd5e1';
+        if (selectedWeapon === 'arbalet') {
+          ctx.fillRect(18, -2, 16, 4);
+          ctx.strokeStyle = '#e2b76b';
+          ctx.beginPath();
+          ctx.arc(28, 0, 9, -1.1, 1.1);
+          ctx.stroke();
+        } else if (selectedWeapon === 'gun' || selectedWeapon === 'shotgun') {
+          const len = selectedWeapon === 'shotgun' ? 22 : 14;
+          ctx.fillRect(18, -3, len, 5);
+        } else {
+          ctx.beginPath();
+          ctx.arc(25, 0, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (this.muzzleFlashMs > 0) {
+        ctx.fillStyle = '#fde047';
         ctx.beginPath();
-        ctx.arc(28, 0, 9, -1.1, 1.1);
-        ctx.stroke();
-      } else if (selectedWeapon === 'gun' || selectedWeapon === 'shotgun') {
-        const len = selectedWeapon === 'shotgun' ? 22 : 14;
-        ctx.fillRect(18, -3, len, 5);
-      } else {
-        ctx.beginPath();
-        ctx.arc(25, 0, 5, 0, Math.PI * 2);
+        ctx.arc(36, 0, 7, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
