@@ -1,10 +1,12 @@
 import type { BlockType } from '../game/types';
 
-export interface BlockConfig {
+export interface StickConfig {
   id: BlockType;
   name: string;
-  width: number;
-  height: number;
+  minLength: number;
+  maxLength: number;
+  defaultLength: number;
+  thickness: number;
   hp: number;
   cost: number;
   color: string;
@@ -12,40 +14,20 @@ export interface BlockConfig {
   density: number;
 }
 
-export const BLOCKS: Record<BlockType, BlockConfig> = {
+export const BLOCKS: Record<BlockType, StickConfig> = {
   wood: {
     id: 'wood',
-    name: 'Wood',
-    width: 60,
-    height: 45,
-    hp: 45,
-    cost: 10,
+    name: 'Wood Stick',
+    minLength: 48,
+    maxLength: 130,
+    defaultLength: 105,
+    thickness: 12,
+    hp: 55,
+    cost: 0,
     color: '#b67c43',
-    borderColor: '#7a4f26',
-    density: 0.0022,
-  },
-  sandbag: {
-    id: 'sandbag',
-    name: 'Sandbag',
-    width: 55,
-    height: 35,
-    hp: 70,
-    cost: 15,
-    color: '#a99870',
-    borderColor: '#6f6246',
-    density: 0.004,
-  },
-  stone: {
-    id: 'stone',
-    name: 'Stone',
-    width: 60,
-    height: 55,
-    hp: 120,
-    cost: 25,
-    color: '#7d858c',
-    borderColor: '#4c5258',
-    density: 0.006,
+    borderColor: '#6b4226',
+    density: 0.0025,
   },
 };
 
-export const BLOCK_ORDER: BlockType[] = ['wood', 'sandbag', 'stone'];
+export const BLOCK_ORDER: BlockType[] = ['wood'];

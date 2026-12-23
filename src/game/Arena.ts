@@ -14,6 +14,13 @@ export interface CoverBlock {
   height: number;
 }
 
+export interface NailJoint {
+  constraint: Matter.Constraint;
+  blockAId: number;
+  blockBId: number | null;
+  worldAnchor?: { x: number; y: number };
+}
+
 export interface TerrainPoint {
   x: number;
   y: number;
@@ -51,6 +58,7 @@ export class Arena {
   public segmentBodies: Array<Matter.Body | null> = [];
   public readonly boundaryBodies: Matter.Body[] = [];
   public blocks: CoverBlock[] = [];
+  public nails: NailJoint[] = [];
   public trees: Tree[] = [];
   public birds: Bird[] = [];
 
@@ -102,7 +110,6 @@ export class Arena {
       const n3 = Math.cos(x * 0.014 + p3) * a3;
       let rawY = baseHeight + n1 + n2 + n3;
 
-      // Carve deep local lake valleys so fighters genuinely float with feet off the floor
       const d1 = Math.abs(x - lake1X);
       if (d1 < lake1Half) {
         rawY += Math.cos((d1 / lake1Half) * (Math.PI / 2)) * 145;
@@ -114,7 +121,6 @@ export class Arena {
         }
       }
 
-      // Keep spawn areas elevated & dry (y <= 705)
       const distPlayer = Math.abs(x - PLAYER_ZONE.spawnX);
       if (distPlayer < 160) {
         const blend = 1 - distPlayer / 160;
@@ -285,6 +291,17 @@ export class Arena {
       Matter.World.add(this.world, next);
     }
 
+    // Remove ground nails whose earth was blown away
+    for (let i = this.nails.length - 1; i >= 0; i--) {
+      const nail = this.nails[i];
+      if (nail.blockBId === null && nail.worldAnchor) {
+        if (this.getTerrainHeight(nail.worldAnchor.x) > nail.worldAnchor.y + 22) {
+          Matter.World.remove(this.world, nail.constraint);
+          this.nails.splice(i, 1);
+        }
+      }
+    }
+
     for (const b of this.blocks) {
       if (Math.abs(b.body.position.x - centerX) < radius + 80) {
         Matter.Sleeping.set(b.body, false);
@@ -398,50 +415,141 @@ export class Arena {
     }
   }
 
-  public canPlaceBlock(
-    side: Side,
-    x: number,
-    y: number,
-    blockType: BlockType,
-    fighterBodies: Matter.Body[]
-  ): boolean {
-    const cfg = BLOCKS[blockType];
-    const zone = side === 'player' ? PLAYER_ZONE : AI_ZONE;
-
-    if (x - cfg.width / 2 < zone.minX || x + cfg.width / 2 > zone.maxX) {
-      return false;
-    }
-
-    const groundAtX = this.getTerrainHeight(x);
-    if (y + cfg.height / 2 > groundAtX + 6 || y - cfg.height / 2 < 120) {
-      return false;
-    }
-
-    const testBounds: Matter.Bounds = {
-      min: { x: x - cfg.width / 2 + 2, y: y - cfg.height / 2 + 2 },
-      max: { x: x + cfg.width / 2 - 2, y: y + cfg.height / 2 - 2 },
+  public getStickEndpoints(block: CoverBlock): { a: { x: number; y: number }; b: { x: number; y: number } } {
+    const half = block.width * 0.5;
+    const cos = Math.cos(block.body.angle);
+    const sin = Math.sin(block.body.angle);
+    return {
+      a: { x: block.body.position.x - cos * half, y: block.body.position.y - sin * half },
+      b: { x: block.body.position.x + cos * half, y: block.body.position.y + sin * half },
     };
+  }
 
-    for (const fb of fighterBodies) {
-      if (Matter.Bounds.overlaps(testBounds, fb.bounds)) {
-        return false;
+  public snapPoint(x: number, y: number, side: Side): { x: number; y: number; snapped: boolean } {
+    const zone = side === 'player' ? PLAYER_ZONE : AI_ZONE;
+    const clampedX = Math.max(zone.minX, Math.min(zone.maxX, x));
+    const clampedY = Math.max(140, Math.min(WORLD_HEIGHT - 20, y));
+
+    let bestX = clampedX;
+    let bestY = clampedY;
+    let bestDist = 22;
+    let snapped = false;
+
+    // 1. Snap to existing stick endpoints on the same side
+    for (const b of this.blocks) {
+      if (b.side !== side) continue;
+      const ends = this.getStickEndpoints(b);
+      for (const pt of [ends.a, ends.b]) {
+        const d = Math.hypot(pt.x - clampedX, pt.y - clampedY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestX = pt.x;
+          bestY = pt.y;
+          snapped = true;
+        }
       }
     }
 
-    for (const b of this.blocks) {
-      if (Matter.Bounds.overlaps(testBounds, b.body.bounds)) {
-        return false;
+    // 2. Snap to ground surface if close
+    if (!snapped) {
+      const gy = this.getTerrainHeight(clampedX);
+      if (Math.abs(clampedY - gy) < 22) {
+        bestY = gy - 4;
+        snapped = true;
+      }
+    }
+
+    return { x: bestX, y: bestY, snapped };
+  }
+
+  public computeStickGeometry(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number
+  ): { cx: number; cy: number; length: number; angle: number; x1: number; y1: number; x2: number; y2: number } {
+    const cfg = BLOCKS.wood;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const rawLen = Math.hypot(dx, dy) || 1;
+    const angle = Math.atan2(dy, dx);
+    const length = Math.max(cfg.minLength, Math.min(cfg.maxLength, rawLen));
+    const ex2 = x1 + Math.cos(angle) * length;
+    const ey2 = y1 + Math.sin(angle) * length;
+    return {
+      cx: (x1 + ex2) * 0.5,
+      cy: (y1 + ey2) * 0.5,
+      length,
+      angle,
+      x1,
+      y1,
+      x2: ex2,
+      y2: ey2,
+    };
+  }
+
+  public canPlaceStick(
+    side: Side,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    fighterBodies: Matter.Body[]
+  ): boolean {
+    const g = this.computeStickGeometry(x1, y1, x2, y2);
+    const zone = side === 'player' ? PLAYER_ZONE : AI_ZONE;
+
+    if (
+      g.x1 < zone.minX ||
+      g.x1 > zone.maxX ||
+      g.x2 < zone.minX ||
+      g.x2 > zone.maxX
+    ) {
+      return false;
+    }
+
+    const groundMid = this.getTerrainHeight(g.cx);
+    if (g.cy > groundMid + 14 || g.cy < 120) {
+      return false;
+    }
+
+    // Check overlap with fighters at a few sample points along the stick
+    for (const t of [0.15, 0.5, 0.85]) {
+      const sx = g.x1 + (g.x2 - g.x1) * t;
+      const sy = g.y1 + (g.y2 - g.y1) * t;
+      const ptBounds: Matter.Bounds = {
+        min: { x: sx - 5, y: sy - 5 },
+        max: { x: sx + 5, y: sy + 5 },
+      };
+      for (const fb of fighterBodies) {
+        if (Matter.Bounds.overlaps(ptBounds, fb.bounds)) {
+          return false;
+        }
       }
     }
 
     return true;
   }
 
-  public placeBlock(side: Side, x: number, y: number, blockType: BlockType): CoverBlock {
-    const cfg = BLOCKS[blockType];
-    const body = Matter.Bodies.rectangle(x, y, cfg.width, cfg.height, {
+  public placeStick(
+    side: Side,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    fighterBodies: Matter.Body[]
+  ): CoverBlock | null {
+    if (!this.canPlaceStick(side, x1, y1, x2, y2, fighterBodies)) {
+      return null;
+    }
+
+    const cfg = BLOCKS.wood;
+    const g = this.computeStickGeometry(x1, y1, x2, y2);
+
+    const body = Matter.Bodies.rectangle(g.cx, g.cy, g.length, cfg.thickness, {
+      angle: g.angle,
       density: cfg.density,
-      friction: 0.85,
+      friction: 0.9,
       frictionStatic: 1.0,
       restitution: 0.05,
       label: 'block',
@@ -450,21 +558,105 @@ export class Arena {
     const block: CoverBlock = {
       id: this.nextBlockId++,
       body,
-      type: blockType,
+      type: 'wood',
       side,
       hp: cfg.hp,
       maxHp: cfg.hp,
-      width: cfg.width,
-      height: cfg.height,
+      width: g.length,
+      height: cfg.thickness,
     };
 
     body.plugin = { block };
     this.blocks.push(block);
     Matter.World.add(this.world, body);
+
+    // 1. Ground nailing: pin any endpoint or midpoint near ground with two offset anchors
+    //    so angled sticks hold weight solidly!
+    const anchors = [
+      { x: g.x1, y: g.y1, local: { x: -Math.cos(g.angle) * (g.length * 0.45), y: -Math.sin(g.angle) * (g.length * 0.45) } },
+      { x: g.x2, y: g.y2, local: { x: Math.cos(g.angle) * (g.length * 0.45), y: Math.sin(g.angle) * (g.length * 0.45) } },
+    ];
+
+    for (const a of anchors) {
+      const gy = this.getTerrainHeight(a.x);
+      if (a.y >= gy - 26) {
+        const pinA = Matter.Constraint.create({
+          bodyA: body,
+          pointA: a.local,
+          pointB: { x: a.x, y: a.y },
+          length: 0,
+          stiffness: 0.95,
+          damping: 0.35,
+        });
+        const pinB = Matter.Constraint.create({
+          bodyA: body,
+          pointA: { x: a.local.x * 0.82, y: a.local.y * 0.82 },
+          pointB: { x: g.cx + a.local.x * 0.82, y: g.cy + a.local.y * 0.82 },
+          length: 0,
+          stiffness: 0.92,
+          damping: 0.35,
+        });
+        Matter.World.add(this.world, [pinA, pinB]);
+        this.nails.push(
+          { constraint: pinA, blockAId: block.id, blockBId: null, worldAnchor: { x: a.x, y: a.y } },
+          { constraint: pinB, blockAId: block.id, blockBId: null, worldAnchor: { x: a.x, y: a.y } }
+        );
+      }
+    }
+
+    // 2. Stick-to-stick nailing at nearby endpoints/joints
+    const newEnds = [
+      { x: g.x1, y: g.y1, local: { x: -Math.cos(g.angle) * (g.length * 0.48), y: -Math.sin(g.angle) * (g.length * 0.48) } },
+      { x: g.x2, y: g.y2, local: { x: Math.cos(g.angle) * (g.length * 0.48), y: Math.sin(g.angle) * (g.length * 0.48) } },
+    ];
+
+    for (const other of this.blocks) {
+      if (other.id === block.id || other.side !== side) continue;
+      const oEnds = this.getStickEndpoints(other);
+      const oCos = Math.cos(other.body.angle);
+      const oSin = Math.sin(other.body.angle);
+      const oHalf = other.width * 0.48;
+      const otherAnchors = [
+        { x: oEnds.a.x, y: oEnds.a.y, local: { x: -oCos * oHalf, y: -oSin * oHalf } },
+        { x: oEnds.b.x, y: oEnds.b.y, local: { x: oCos * oHalf, y: oSin * oHalf } },
+        { x: other.body.position.x, y: other.body.position.y, local: { x: 0, y: 0 } },
+      ];
+
+      let nailedToOther = false;
+      for (const na of newEnds) {
+        if (nailedToOther) break;
+        for (const oa of otherAnchors) {
+          if (Math.hypot(na.x - oa.x, na.y - oa.y) < 26) {
+            const c = Matter.Constraint.create({
+              bodyA: body,
+              pointA: na.local,
+              bodyB: other.body,
+              pointB: oa.local,
+              length: 0,
+              stiffness: 0.92,
+              damping: 0.3,
+            });
+            Matter.World.add(this.world, c);
+            this.nails.push({ constraint: c, blockAId: block.id, blockBId: other.id });
+            nailedToOther = true;
+            break;
+          }
+        }
+      }
+    }
+
     return block;
   }
 
   public removeBlock(block: CoverBlock): void {
+    for (let i = this.nails.length - 1; i >= 0; i--) {
+      const n = this.nails[i];
+      if (n.blockAId === block.id || n.blockBId === block.id) {
+        Matter.World.remove(this.world, n.constraint);
+        this.nails.splice(i, 1);
+      }
+    }
+
     const idx = this.blocks.indexOf(block);
     if (idx !== -1) {
       this.blocks.splice(idx, 1);
@@ -485,7 +677,7 @@ export class Arena {
           y: block.body.position.y + (Math.random() - 0.5) * block.height * 0.5,
           vx: Math.cos(angle) * spd,
           vy: Math.sin(angle) * spd - 2,
-          radius: 3 + Math.random() * 4,
+          radius: 3 + Math.random() * 3.5,
           color: cfg.color,
           alpha: 1,
           lifeMs: 450 + Math.random() * 250,
@@ -499,20 +691,22 @@ export class Arena {
   }
 
   public generateAIFort(aiX: number): void {
-    const frontX = aiX - 95;
-    const frontY = this.getTerrainHeight(frontX);
-    this.placeBlock('ai', frontX, frontY - 28, 'stone');
-    this.placeBlock('ai', frontX, frontY - 84, 'stone');
+    const leftWallX = aiX - 75;
+    const rightWallX = aiX + 75;
+    const leftY = this.getTerrainHeight(leftWallX);
+    const rightY = this.getTerrainHeight(rightWallX);
+    const roofY = Math.min(leftY, rightY) - 105;
 
-    const sandX = frontX - 62;
-    const sandY = this.getTerrainHeight(sandX);
-    this.placeBlock('ai', sandX, sandY - 18, 'sandbag');
-    this.placeBlock('ai', sandX, sandY - 54, 'sandbag');
+    // Build a nailed wooden room/bunker around the AI fighter
+    this.placeStick('ai', leftWallX, leftY - 2, leftWallX, roofY, []);
+    this.placeStick('ai', rightWallX, rightY - 2, rightWallX, roofY, []);
+    this.placeStick('ai', leftWallX - 10, roofY, leftWallX + 80, roofY, []);
+    this.placeStick('ai', leftWallX + 70, roofY, rightWallX + 10, roofY, []);
 
-    const backX = aiX + 75;
-    const backY = this.getTerrainHeight(backX);
-    this.placeBlock('ai', backX, backY - 23, 'wood');
-    this.placeBlock('ai', backX, backY - 69, 'wood');
+    // Front angled shield brace
+    const braceX = leftWallX - 58;
+    const braceY = this.getTerrainHeight(braceX);
+    this.placeStick('ai', braceX, braceY - 2, leftWallX, leftY - 75, []);
   }
 
   public render(ctx: CanvasRenderingContext2D, isVisible: (x: number, y: number) => boolean): void {
@@ -530,7 +724,7 @@ export class Arena {
     }
     ctx.restore();
 
-    // Local water lakes ONLY within each lake's valley span
+    // Local water lakes
     ctx.save();
     for (const lake of this.lakes) {
       ctx.fillStyle = 'rgba(14, 165, 233, 0.52)';
@@ -616,25 +810,47 @@ export class Arena {
       ctx.strokeStyle = cfg.borderColor;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(-b.width / 2, -b.height / 2, b.width, b.height, 4);
+      ctx.roundRect(-b.width / 2, -b.height / 2, b.width, b.height, 3);
       ctx.fill();
       ctx.stroke();
 
+      // Wood grain line
+      ctx.strokeStyle = 'rgba(107, 66, 38, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-b.width * 0.42, 0);
+      ctx.lineTo(b.width * 0.42, 0);
+      ctx.stroke();
+
       if (hpRatio < 0.7) {
-        ctx.strokeStyle = 'rgba(20, 20, 20, 0.55)';
+        ctx.strokeStyle = 'rgba(20, 20, 20, 0.65)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(-b.width * 0.25, -b.height * 0.3);
+        ctx.moveTo(-b.width * 0.15, -b.height * 0.4);
         ctx.lineTo(0, 0);
-        ctx.lineTo(b.width * 0.2, b.height * 0.25);
-        if (hpRatio < 0.35) {
-          ctx.moveTo(b.width * 0.2, -b.height * 0.25);
-          ctx.lineTo(-b.width * 0.1, b.height * 0.3);
-        }
+        ctx.lineTo(b.width * 0.15, b.height * 0.4);
         ctx.stroke();
       }
 
       ctx.restore();
     }
+
+    // Metallic nail heads at joints
+    ctx.save();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    for (const n of this.nails) {
+      const body = n.constraint.bodyA;
+      const pt = n.constraint.pointA;
+      if (!body || !pt) continue;
+      const wx = body.position.x + pt.x;
+      const wy = body.position.y + pt.y;
+      ctx.beginPath();
+      ctx.arc(wx, wy, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 }

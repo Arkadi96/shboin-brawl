@@ -1,4 +1,3 @@
-import { BLOCK_ORDER, BLOCKS } from '../config/blocks';
 import { WEAPON_ORDER, WEAPONS } from '../config/weapons';
 import type { GameEngine } from '../game/GameEngine';
 import type { GameHudState } from '../game/types';
@@ -9,7 +8,6 @@ export class HUD {
   private readonly onOpenMenu: () => void;
   private lastLayoutKey = '';
 
-  // Dynamic elements updated in-place
   private playerHpText: HTMLElement | null = null;
   private playerHpFill: HTMLElement | null = null;
   private playerDmgText: HTMLElement | null = null;
@@ -39,10 +37,10 @@ export class HUD {
       state.phase,
       state.activeTool,
       state.turnNumber,
-      state.selectedBlock ?? '',
+      state.stickAngleDeg,
+      state.prepStickCount,
       state.selectedWeapon ?? '',
       state.canUndoPrep ? '1' : '0',
-      state.budget,
       state.coins,
       state.playerFloatingInWater ? '1' : '0',
       ammoKey,
@@ -93,7 +91,7 @@ export class HUD {
       }
     }
     if (this.prepTimerEl) {
-      this.prepTimerEl.textContent = `⏱ ${state.prepTimeRemaining}s • 💰 ${state.budget}`;
+      this.prepTimerEl.textContent = `🪵 ${state.prepStickCount} • ⏱ ${state.prepTimeRemaining}s`;
     }
   }
 
@@ -150,7 +148,7 @@ export class HUD {
     this.toastEl = toast;
     this.root.appendChild(toast);
 
-    // BOTTOM ROW (Controls + Collapsible Mini-Map)
+    // BOTTOM ROW
     const bottomRow = document.createElement('div');
     bottomRow.className = 'hud-bottom-row';
 
@@ -158,17 +156,30 @@ export class HUD {
     bottom.className = 'hud-bottom';
 
     if (state.phase === 'PREP') {
-      const blocksGroup = document.createElement('div');
-      blocksGroup.className = 'btn-group';
-      for (const bId of BLOCK_ORDER) {
-        const cfg = BLOCKS[bId];
+      const anglesGroup = document.createElement('div');
+      anglesGroup.className = 'btn-group';
+      const label = document.createElement('span');
+      label.className = 'cat-label';
+      label.textContent = 'Wood';
+      anglesGroup.appendChild(label);
+
+      const presets: Array<{ deg: number; label: string }> = [
+        { deg: 0, label: '— 0°' },
+        { deg: 90, label: '| 90°' },
+        { deg: -45, label: '/ -45°' },
+        { deg: 45, label: '\\ 45°' },
+      ];
+      for (const p of presets) {
         const btn = document.createElement('button');
-        btn.className = `btn ${state.selectedBlock === bId ? 'active' : ''}`;
-        btn.innerHTML = `${cfg.name} <span class="badge">${cfg.cost}</span>`;
-        btn.disabled = state.budget < cfg.cost;
-        btn.addEventListener('click', () => this.engine.selectBlock(bId));
-        blocksGroup.appendChild(btn);
+        btn.className = `btn compact ${state.stickAngleDeg === p.deg ? 'active' : ''}`;
+        btn.textContent = p.label;
+        btn.addEventListener('click', () => this.engine.setStickAngle(p.deg));
+        anglesGroup.appendChild(btn);
       }
+
+      const hint = document.createElement('span');
+      hint.className = 'hint-text';
+      hint.textContent = 'Drag or tap to place wood';
 
       const timerPill = document.createElement('div');
       timerPill.className = 'info-pill';
@@ -178,37 +189,25 @@ export class HUD {
       actionsGroup.className = 'btn-group';
 
       const undoBtn = document.createElement('button');
-      undoBtn.className = 'btn';
+      undoBtn.className = 'btn compact';
       undoBtn.textContent = 'Undo';
       undoBtn.disabled = !state.canUndoPrep;
       undoBtn.addEventListener('click', () => this.engine.undoPrepBlock());
 
+      const clearBtn = document.createElement('button');
+      clearBtn.className = 'btn compact';
+      clearBtn.textContent = 'Clear';
+      clearBtn.disabled = !state.canUndoPrep;
+      clearBtn.addEventListener('click', () => this.engine.clearPrepBlocks());
+
       const startBtn = document.createElement('button');
-      startBtn.className = 'btn primary';
+      startBtn.className = 'btn primary compact';
       startBtn.textContent = 'Start Battle';
       startBtn.addEventListener('click', () => this.engine.startBattleFromPrep());
 
-      actionsGroup.append(undoBtn, startBtn);
-      bottom.append(blocksGroup, timerPill, actionsGroup);
+      actionsGroup.append(undoBtn, clearBtn, startBtn);
+      bottom.append(anglesGroup, hint, timerPill, actionsGroup);
     } else if (state.phase === 'PLAYER_TURN') {
-      // Two categories: Build and Shoot (deselecting returns to Free Swipe Move/Jump)
-      const buildGroup = document.createElement('div');
-      buildGroup.className = 'btn-group';
-      const buildLabel = document.createElement('span');
-      buildLabel.className = 'cat-label';
-      buildLabel.textContent = `Build (💰${state.budget})`;
-      buildGroup.appendChild(buildLabel);
-
-      for (const bId of BLOCK_ORDER) {
-        const cfg = BLOCKS[bId];
-        const btn = document.createElement('button');
-        btn.className = `btn compact ${state.selectedBlock === bId ? 'active' : ''}`;
-        btn.innerHTML = `${cfg.name} <span class="badge">${cfg.cost}</span>`;
-        btn.disabled = state.budget < cfg.cost;
-        btn.addEventListener('click', () => this.engine.selectBlock(bId));
-        buildGroup.appendChild(btn);
-      }
-
       const shootGroup = document.createElement('div');
       shootGroup.className = 'btn-group';
       const shootLabel = document.createElement('span');
@@ -234,16 +233,14 @@ export class HUD {
         ? 'Swim to shore to shoot'
         : state.activeTool === 'SHOOT'
           ? 'Drag back to shoot'
-          : state.activeTool === 'BUILD'
-            ? 'Tap zone to place'
-            : 'Swipe L/R move • Up jump';
+          : 'Swipe L/R move • Up jump';
 
       const endBtn = document.createElement('button');
       endBtn.className = 'btn warn compact';
       endBtn.textContent = 'End';
       endBtn.addEventListener('click', () => this.engine.endPlayerTurn());
 
-      bottom.append(buildGroup, shootGroup, hint, endBtn);
+      bottom.append(shootGroup, hint, endBtn);
     } else if (state.phase === 'PROJECTILE_FLIGHT' || state.phase === 'AI_TURN') {
       const waitMsg = document.createElement('div');
       waitMsg.className = 'info-pill';
@@ -252,7 +249,6 @@ export class HUD {
       bottom.appendChild(waitMsg);
     }
 
-    // Collapsible Mini-Map widget on the bottom right
     const minimapWrap = this.createMinimapWidget(wasMinimapExpanded);
     bottomRow.append(bottom, minimapWrap);
     this.root.appendChild(bottomRow);

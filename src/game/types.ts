@@ -10,7 +10,7 @@ export type GamePhase =
   | 'KO_DELAY'
   | 'GAME_OVER';
 
-export type ActiveTool = 'MOVE' | 'BUILD' | 'SHOOT';
+export type ActiveTool = 'MOVE' | 'SHOOT';
 
 export type Side = 'player' | 'ai';
 
@@ -18,7 +18,7 @@ export type BodyPart = 'head' | 'torso' | 'limb';
 
 export type WeaponId = 'arbalet' | 'gun' | 'shotgun' | 'f1' | 'c4';
 
-export type BlockType = 'wood' | 'sandbag' | 'stone';
+export type BlockType = 'wood';
 
 export interface FighterMeta {
   side: Side;
@@ -57,8 +57,8 @@ export interface GameHudState {
   turnDurationSec: number;
   activeSide: Side;
   prepTimeRemaining: number;
-  budget: number;
-  selectedBlock: BlockType | null;
+  stickAngleDeg: number;
+  prepStickCount: number;
   selectedWeapon: WeaponId | null;
   playerAmmo: Record<WeaponId, number>;
   playerHp: number;

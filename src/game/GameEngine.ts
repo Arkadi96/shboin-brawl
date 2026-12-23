@@ -5,9 +5,7 @@ import {
   KO_DELAY_MS,
   PLAYER_ZONE,
   POST_ACTION_DELAY_MS,
-  PREP_BUDGET,
   PREP_DURATION_SEC,
-  TURN_BUDGET_BONUS,
   TURN_INTRO_DELAY_MS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -21,7 +19,6 @@ import type { ProfileStore } from './ProfileStore';
 import { RagdollFighter } from './RagdollFighter';
 import type {
   ActiveTool,
-  BlockType,
   FloatingText,
   GameHudState,
   GamePhase,
@@ -56,10 +53,15 @@ export class GameEngine {
 
   private prepTimeRemaining = PREP_DURATION_SEC;
   private turnTimeRemaining = 20;
-  private budget = PREP_BUDGET;
   private prepPlacedBlocks: CoverBlock[] = [];
-  private selectedBlock: BlockType | null = 'wood';
+  private stickAngleDeg = 0;
   private selectedWeapon: WeaponId | null = null;
+
+  private isDrawingStick = false;
+  private prepDragStartWorld = { x: 0, y: 0 };
+  private prepDragEndWorld = { x: 0, y: 0 };
+  private prepStartSnapped = false;
+  private prepEndSnapped = false;
 
   private playerAmmo: Record<WeaponId, number> = {
     arbalet: Infinity,
@@ -196,9 +198,9 @@ export class GameEngine {
     this.turnNumber = 0;
     this.prepTimeRemaining = PREP_DURATION_SEC;
     this.turnTimeRemaining = this.profileStore.getProfile().settings.turnTimeSec;
-    this.budget = PREP_BUDGET;
-    this.selectedBlock = 'wood';
+    this.stickAngleDeg = 0;
     this.selectedWeapon = null;
+    this.isDrawingStick = false;
     this.playerAmmo = {
       arbalet: Infinity,
       gun: Infinity,
@@ -224,24 +226,24 @@ export class GameEngine {
   public startBattleFromPrep(): void {
     if (this.phase !== 'PREP') return;
     this.turnNumber = 1;
-    this.selectedBlock = null;
+    this.isDrawingStick = false;
     this.selectedWeapon = null;
 
     const playerStarts = Math.random() < 0.5;
     this.startTurnIntro(playerStarts ? 'player' : 'ai', true);
   }
 
-  public selectBlock(blockType: BlockType): void {
-    if (this.phase === 'PREP') {
-      this.selectedBlock = blockType;
-      this.pushHud(true);
-      return;
+  public setStickAngle(deg: number): void {
+    this.stickAngleDeg = deg;
+    this.pushHud(true);
+  }
+
+  public clearPrepBlocks(): void {
+    if (this.phase !== 'PREP' || this.prepPlacedBlocks.length === 0) return;
+    while (this.prepPlacedBlocks.length > 0) {
+      const b = this.prepPlacedBlocks.pop()!;
+      this.arena.removeBlock(b);
     }
-    if (this.phase !== 'PLAYER_TURN') return;
-    this.selectedBlock = this.selectedBlock === blockType ? null : blockType;
-    this.selectedWeapon = null;
-    this.moveDir = 0;
-    this.isPointerDown = false;
     this.pushHud(true);
   }
 
@@ -263,7 +265,6 @@ export class GameEngine {
     if (this.playerAmmo[weaponId] <= 0) return;
 
     this.selectedWeapon = this.selectedWeapon === weaponId ? null : weaponId;
-    this.selectedBlock = null;
     this.moveDir = 0;
     this.isPointerDown = false;
     this.pushHud(true);
@@ -273,7 +274,6 @@ export class GameEngine {
     if (this.phase !== 'PREP' || this.prepPlacedBlocks.length === 0) return;
     const last = this.prepPlacedBlocks.pop()!;
     this.arena.removeBlock(last);
-    this.budget += BLOCKS[last.type].cost;
     this.pushHud(true);
   }
 
@@ -293,9 +293,7 @@ export class GameEngine {
   }
 
   private getActiveTool(): ActiveTool {
-    if (this.selectedWeapon) return 'SHOOT';
-    if (this.selectedBlock) return 'BUILD';
-    return 'MOVE';
+    return this.selectedWeapon ? 'SHOOT' : 'MOVE';
   }
 
   private startTurnIntro(side: Side, firstTurn = false): void {
@@ -318,11 +316,9 @@ export class GameEngine {
   private beginPlayerTurn(): void {
     this.phase = 'PLAYER_TURN';
     this.activeSide = 'player';
-    this.selectedBlock = null;
     this.selectedWeapon = null;
     this.moveDir = 0;
     this.isPointerDown = false;
-    this.budget += TURN_BUDGET_BONUS;
     this.turnTimeRemaining = this.profileStore.getProfile().settings.turnTimeSec;
     this.bannerText = 'YOUR TURN';
     this.camera.focusFighter(this.player.x, this.player.y, 'player');
@@ -448,12 +444,17 @@ export class GameEngine {
       if (this.paused) return;
       const pos = getCanvasPos(e);
 
-      if (
-        (this.phase === 'PREP' && this.selectedBlock) ||
-        (this.phase === 'PLAYER_TURN' && this.selectedBlock)
-      ) {
+      if (this.phase === 'PREP') {
+        this.canvas.setPointerCapture(e.pointerId);
         const world = this.camera.screenToWorld(pos.x, pos.y);
-        this.tryPlacePlayerBlock(world.x, world.y);
+        const snapped = this.arena.snapPoint(world.x, world.y, 'player');
+        this.isDrawingStick = true;
+        this.dragStart = pos;
+        this.dragCurrent = pos;
+        this.prepDragStartWorld = { x: snapped.x, y: snapped.y };
+        this.prepDragEndWorld = { x: snapped.x, y: snapped.y };
+        this.prepStartSnapped = snapped.snapped;
+        this.prepEndSnapped = snapped.snapped;
         return;
       }
 
@@ -469,7 +470,17 @@ export class GameEngine {
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.isPointerDown || this.paused) return;
+      if (this.paused) return;
+      if (this.isDrawingStick && this.phase === 'PREP') {
+        this.dragCurrent = getCanvasPos(e);
+        const world = this.camera.screenToWorld(this.dragCurrent.x, this.dragCurrent.y);
+        const snapped = this.arena.snapPoint(world.x, world.y, 'player');
+        this.prepDragEndWorld = { x: snapped.x, y: snapped.y };
+        this.prepEndSnapped = snapped.snapped;
+        return;
+      }
+
+      if (!this.isPointerDown) return;
       this.dragCurrent = getCanvasPos(e);
 
       if (this.selectedWeapon) {
@@ -487,7 +498,7 @@ export class GameEngine {
           this.player.setAimAngle(Math.atan2(dy, dx));
           this.camera.aimView(this.player.x, this.player.y, this.player.aimAngle, this.aimPower);
         }
-      } else if (!this.selectedBlock && this.phase === 'PLAYER_TURN') {
+      } else if (this.phase === 'PLAYER_TURN') {
         const dx = this.dragCurrent.x - this.dragStart.x;
         const dy = this.dragCurrent.y - this.dragStart.y;
 
@@ -503,6 +514,47 @@ export class GameEngine {
     });
 
     const endPointer = () => {
+      if (this.isDrawingStick && this.phase === 'PREP') {
+        this.isDrawingStick = false;
+        const screenDragDist = Math.hypot(
+          this.dragCurrent.x - this.dragStart.x,
+          this.dragCurrent.y - this.dragStart.y
+        );
+        const fighterBodies = [...this.player.parts, ...this.ai.parts];
+        let stick: CoverBlock | null = null;
+
+        if (screenDragDist >= 18) {
+          stick = this.arena.placeStick(
+            'player',
+            this.prepDragStartWorld.x,
+            this.prepDragStartWorld.y,
+            this.prepDragEndWorld.x,
+            this.prepDragEndWorld.y,
+            fighterBodies
+          );
+        } else {
+          // Quick tap: place a default-length stick centered at tap with chosen stickAngleDeg
+          const rad = (this.stickAngleDeg * Math.PI) / 180;
+          const half = BLOCKS.wood.defaultLength * 0.5;
+          const cx = this.prepDragStartWorld.x;
+          const cy = this.prepDragStartWorld.y;
+          stick = this.arena.placeStick(
+            'player',
+            cx - Math.cos(rad) * half,
+            cy - Math.sin(rad) * half,
+            cx + Math.cos(rad) * half,
+            cy + Math.sin(rad) * half,
+            fighterBodies
+          );
+        }
+
+        if (stick) {
+          this.prepPlacedBlocks.push(stick);
+          this.pushHud(true);
+        }
+        return;
+      }
+
       if (!this.isPointerDown) return;
       this.isPointerDown = false;
       this.moveDir = 0;
@@ -530,42 +582,6 @@ export class GameEngine {
 
     this.canvas.addEventListener('pointerup', endPointer);
     this.canvas.addEventListener('pointercancel', endPointer);
-  }
-
-  private tryPlacePlayerBlock(worldX: number, worldY: number): void {
-    if (!this.selectedBlock) return;
-    const cfg = BLOCKS[this.selectedBlock];
-    if (this.budget < cfg.cost) {
-      this.floatingTexts.push({
-        x: worldX,
-        y: worldY - 12,
-        vy: -0.8,
-        text: 'NOT ENOUGH BUDGET',
-        color: '#f87171',
-        lifeMs: 800,
-        maxLifeMs: 800,
-        scale: 0.9,
-      });
-      return;
-    }
-
-    const groundAtX = this.arena.getTerrainHeight(worldX);
-    let placeY = worldY;
-    if (Math.abs(placeY - (groundAtX - cfg.height / 2)) < 32) {
-      placeY = groundAtX - cfg.height / 2;
-    }
-
-    const fighterBodies = [...this.player.parts, ...this.ai.parts];
-    if (!this.arena.canPlaceBlock('player', worldX, placeY, this.selectedBlock, fighterBodies)) {
-      return;
-    }
-
-    const block = this.arena.placeBlock('player', worldX, placeY, this.selectedBlock);
-    this.budget -= cfg.cost;
-    if (this.phase === 'PREP') {
-      this.prepPlacedBlocks.push(block);
-    }
-    this.pushHud(true);
   }
 
   private handleResize = (): void => {
@@ -640,7 +656,7 @@ export class GameEngine {
 
       if (this.isPointerDown && this.selectedWeapon && this.aimValid) {
         this.camera.aimView(this.player.x, this.player.y, this.player.aimAngle, this.aimPower);
-      } else if (!this.selectedWeapon && !this.selectedBlock && this.moveDir !== 0) {
+      } else if (!this.selectedWeapon && this.moveDir !== 0) {
         const blocked = this.isWalkBlocked(this.player, this.moveDir);
         this.player.move(this.moveDir, blocked);
         this.camera.focusFighter(this.player.x, this.player.y, 'player');
@@ -790,10 +806,7 @@ export class GameEngine {
     ctx.save();
     this.camera.applyTransform(ctx);
 
-    if (
-      (this.phase === 'PREP' || this.phase === 'PLAYER_TURN') &&
-      this.selectedBlock !== null
-    ) {
+    if (this.phase === 'PREP') {
       ctx.save();
       ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
       ctx.strokeStyle = 'rgba(96, 165, 250, 0.5)';
@@ -842,6 +855,57 @@ export class GameEngine {
     // Temporarily render all fortifications above fog for experimentation
     this.arena.renderBlocks(ctx);
 
+    // Live stick preview while dragging in PREP
+    if (this.phase === 'PREP' && this.isDrawingStick) {
+      const dist = Math.hypot(
+        this.dragCurrent.x - this.dragStart.x,
+        this.dragCurrent.y - this.dragStart.y
+      );
+      let x1 = this.prepDragStartWorld.x;
+      let y1 = this.prepDragStartWorld.y;
+      let x2 = this.prepDragEndWorld.x;
+      let y2 = this.prepDragEndWorld.y;
+      if (dist < 18) {
+        const rad = (this.stickAngleDeg * Math.PI) / 180;
+        const half = BLOCKS.wood.defaultLength * 0.5;
+        x1 = this.prepDragStartWorld.x - Math.cos(rad) * half;
+        y1 = this.prepDragStartWorld.y - Math.sin(rad) * half;
+        x2 = this.prepDragStartWorld.x + Math.cos(rad) * half;
+        y2 = this.prepDragStartWorld.y + Math.sin(rad) * half;
+      }
+
+      const g = this.arena.computeStickGeometry(x1, y1, x2, y2);
+      const valid = this.arena.canPlaceStick('player', x1, y1, x2, y2, [
+        ...this.player.parts,
+        ...this.ai.parts,
+      ]);
+
+      ctx.save();
+      ctx.translate(g.cx, g.cy);
+      ctx.rotate(g.angle);
+      ctx.fillStyle = valid ? 'rgba(74, 222, 128, 0.45)' : 'rgba(248, 113, 113, 0.45)';
+      ctx.strokeStyle = valid ? '#4ade80' : '#f87171';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-g.length / 2, -BLOCKS.wood.thickness / 2, g.length, BLOCKS.wood.thickness, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      if (this.prepStartSnapped) {
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(g.x1, g.y1, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (this.prepEndSnapped && dist >= 18) {
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(g.x2, g.y2, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     for (const t of this.floatingTexts) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, t.lifeMs / 350);
@@ -883,7 +947,7 @@ export class GameEngine {
           ctx.fillText(`${Math.round(this.aimPower * 100)}%`, this.dragStart.x + 14, this.dragStart.y - 12);
         }
         ctx.restore();
-      } else if (!this.selectedBlock) {
+      } else if (this.phase === 'PLAYER_TURN') {
         ctx.save();
         ctx.strokeStyle = 'rgba(96, 165, 250, 0.65)';
         ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
@@ -1016,8 +1080,8 @@ export class GameEngine {
       turnDurationSec: profile.settings.turnTimeSec,
       activeSide: this.activeSide,
       prepTimeRemaining: Math.ceil(this.prepTimeRemaining),
-      budget: this.budget,
-      selectedBlock: this.selectedBlock,
+      stickAngleDeg: this.stickAngleDeg,
+      prepStickCount: this.prepPlacedBlocks.length,
       selectedWeapon: this.selectedWeapon,
       playerAmmo: { ...this.playerAmmo },
       playerHp: this.player.hp,

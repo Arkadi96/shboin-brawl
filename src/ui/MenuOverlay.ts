@@ -52,7 +52,7 @@ export class MenuOverlay {
           <div class="menu-header">
             <div>
               <h1 class="game-logo">SHBOIN BRAWL</h1>
-              <div class="menu-sub">2D Tactical Fort & Ragdoll Arena • v0.5</div>
+              <div class="menu-sub">2D Tactical Fort & Ragdoll Arena • v0.6</div>
             </div>
             <div class="coin-pill">🪙 ${profile.coins} &nbsp;•&nbsp; W ${profile.wins} / L ${profile.losses}</div>
           </div>

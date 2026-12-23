@@ -38,24 +38,13 @@ export class AIController {
   public planTurn(
     ai: RagdollFighter,
     player: RagdollFighter,
-    arena: Arena,
+    _arena: Arena,
     _turnNumber: number
   ): AIDecision {
     let moveTargetX: number | null = null;
     if (Math.random() < 0.7) {
       const offset = (Math.random() < 0.5 ? -1 : 1) * (90 + Math.random() * 140);
       moveTargetX = Math.max(AI_ZONE.minX + 60, Math.min(AI_ZONE.maxX - 60, ai.x + offset));
-    }
-
-    const aiBlocks = arena.blocks.filter((b) => b.side === 'ai');
-    if (aiBlocks.length < 4 && Math.random() < 0.2) {
-      const reinforceX = Math.max(AI_ZONE.minX + 40, ai.x - 95);
-      const reinforceY = arena.getTerrainHeight(reinforceX) - 28;
-      const fighterBodies = [...ai.parts, ...player.parts];
-      if (arena.canPlaceBlock('ai', reinforceX, reinforceY, 'stone', fighterBodies)) {
-        arena.placeBlock('ai', reinforceX, reinforceY, 'stone');
-        return { type: 'REINFORCE', moveTargetX };
-      }
     }
 
     const dist = Math.abs((moveTargetX ?? ai.x) - player.x);
