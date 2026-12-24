@@ -1,11 +1,10 @@
 import Matter from 'matter-js';
-import { BLOCKS } from '../config/blocks';
+import { AI_BOT_BLUEPRINTS, type BotBlueprint } from '../config/botParts';
 import {
   AI_ZONE,
   KO_DELAY_MS,
   PLAYER_ZONE,
   POST_ACTION_DELAY_MS,
-  PREP_DURATION_SEC,
   TURN_INTRO_DELAY_MS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -14,6 +13,7 @@ import { MAPS, renderParallaxBackground, type MapDefinition } from '../config/ma
 import { WEAPONS } from '../config/weapons';
 import { AIController, type AIDecision } from './AIController';
 import { Arena } from './Arena';
+import { BotSystem } from './BotSystem';
 import { Camera } from './Camera';
 import { FogOfWar } from './FogOfWar';
 import type { ProfileStore } from './ProfileStore';
@@ -24,7 +24,6 @@ import type {
   GameHudState,
   GamePhase,
   Particle,
-  PrepBuildTool,
   Side,
   WeaponId,
 } from './types';
@@ -46,26 +45,18 @@ export class GameEngine {
   private player!: RagdollFighter;
   private ai!: RagdollFighter;
   private weapons!: WeaponSystem;
+  private botSystem!: BotSystem;
   private aiController = new AIController();
 
   private paused = true;
-  private phase: GamePhase = 'PREP';
+  private phase: GamePhase = 'TURN_INTRO';
   private activeSide: Side = 'player';
-  private turnNumber = 0;
+  private turnNumber = 1;
 
   private currentMap: MapDefinition = MAPS[0];
-  private prepTimeRemaining = PREP_DURATION_SEC;
+  private activeBlueprint!: BotBlueprint;
   private turnTimeRemaining = 20;
-  private prepTool: PrepBuildTool = 'wood';
-  private stickAngleDeg = 0;
-  private enginesActive = false;
   private selectedWeapon: WeaponId | null = null;
-
-  private isDrawingStick = false;
-  private prepDragStartWorld = { x: 0, y: 0 };
-  private prepDragEndWorld = { x: 0, y: 0 };
-  private prepStartSnapped = false;
-  private prepEndSnapped = false;
 
   private playerAmmo: Record<WeaponId, number> = {
     arbalet: Infinity,
@@ -76,7 +67,7 @@ export class GameEngine {
     molotov: WEAPONS.molotov.ammo,
   };
 
-  private bannerText = 'PREPARE';
+  private bannerText = 'YOU';
   private toastText = '';
   private toastTimerMs = 0;
   private phaseTimerMs = 0;
@@ -87,6 +78,8 @@ export class GameEngine {
   private winner: Side | 'draw' | null = null;
   private winReason = '';
   private coinDelta = 0;
+  private xpGain = 0;
+  private leveledUp = false;
 
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
@@ -155,7 +148,7 @@ export class GameEngine {
     this.toastTimerMs = durationMs;
   }
 
-  public initMatch(startPaused = false): void {
+  public initMatch(startPaused = false, botId?: string): void {
     this.paused = startPaused;
     this.engine = Matter.Engine.create({
       gravity: { x: 0, y: 1, scale: 0.001 },
@@ -182,41 +175,69 @@ export class GameEngine {
     Matter.World.add(this.engine.world, [this.player.composite, this.ai.composite]);
     this.arena.generateAIFort(AI_ZONE.spawnX);
 
-    // Let fighters and AI fort settle naturally before Prep freezes physics
-    for (let i = 0; i < 25; i++) {
-      this.player.update(1000 / 60);
-      this.ai.update(1000 / 60);
-      Matter.Engine.update(this.engine, 1000 / 60);
-    }
+    const callbacks = {
+      onSpawnParticles: (p: Particle[]) => this.particles.push(...p),
+      onSpawnFloatingText: (t: FloatingText) => this.floatingTexts.push(t),
+      onDamageDealt: (attacker: Side, amount: number) => {
+        if (attacker === 'player') this.player.damageDealt += amount;
+        else this.ai.damageDealt += amount;
+      },
+    };
 
+    this.botSystem = new BotSystem(this.engine.world, this.camera, callbacks);
     this.weapons = new WeaponSystem(
       this.engine,
       this.arena,
       this.fog,
       this.camera,
       { player: this.player, ai: this.ai },
-      {
-        onSpawnParticles: (p) => this.particles.push(...p),
-        onSpawnFloatingText: (t) => this.floatingTexts.push(t),
-        onDamageDealt: (attacker, amount) => {
-          if (attacker === 'player') this.player.damageDealt += amount;
-          else this.ai.damageDealt += amount;
-        },
-      }
+      callbacks
     );
+    this.weapons.setBotSystem(this.botSystem);
+
+    // Spawn player's chosen robot & level-matched enemy robot
+    const profile = this.profileStore.getProfile();
+    this.activeBlueprint = this.profileStore.getBlueprintById(botId);
+    const pBotX = PLAYER_ZONE.spawnX + 115;
+    this.botSystem.spawnBot(
+      'player',
+      this.activeBlueprint,
+      profile.partUpgrades,
+      pBotX,
+      this.arena.getTerrainHeight(pBotX)
+    );
+
+    const aiBp = AI_BOT_BLUEPRINTS[Math.floor(Math.random() * AI_BOT_BLUEPRINTS.length)];
+    const aiTier = Math.max(1, Math.min(5, Math.ceil(profile.level / 2)));
+    const aiUpgrades = {
+      frame: aiTier,
+      wheel: aiTier,
+      engine: aiTier,
+      saw: aiTier,
+      gas: aiTier,
+      bomb: aiTier,
+    };
+    const aBotX = AI_ZONE.spawnX - 155;
+    this.botSystem.spawnBot(
+      'ai',
+      aiBp,
+      aiUpgrades,
+      aBotX,
+      this.arena.getTerrainHeight(aBotX)
+    );
+
+    // Brief physics settle before starting
+    for (let i = 0; i < 20; i++) {
+      this.player.update(1000 / 60);
+      this.ai.update(1000 / 60);
+      Matter.Engine.update(this.engine, 1000 / 60);
+    }
 
     this.aiController.reset();
 
-    this.phase = 'PREP';
-    this.activeSide = 'player';
-    this.turnNumber = 0;
-    this.prepTimeRemaining = PREP_DURATION_SEC;
-    this.turnTimeRemaining = this.profileStore.getProfile().settings.turnTimeSec;
-    this.prepTool = 'wood';
-    this.stickAngleDeg = 0;
-    this.enginesActive = false;
+    this.turnNumber = 1;
+    this.turnTimeRemaining = profile.settings.turnTimeSec;
     this.selectedWeapon = null;
-    this.isDrawingStick = false;
     this.playerAmmo = {
       arbalet: Infinity,
       gun: Infinity,
@@ -226,51 +247,18 @@ export class GameEngine {
       molotov: WEAPONS.molotov.ammo,
     };
 
-    this.bannerText = 'PREP';
-    this.showToast(`${this.currentMap.name.toUpperCase()} • BUILD!`, 1600);
     this.winner = null;
     this.winReason = '';
     this.coinDelta = 0;
+    this.xpGain = 0;
+    this.leveledUp = false;
     this.isPointerDown = false;
     this.aimValid = false;
     this.moveDir = 0;
     this.aiPlan = null;
 
-    this.camera.focusFighter(this.player.x, this.player.y, 'player');
-    this.pushHud(true);
-  }
-
-  public startBattleFromPrep(): void {
-    if (this.phase !== 'PREP') return;
-    this.turnNumber = 1;
-    this.isDrawingStick = false;
-    this.selectedWeapon = null;
-
     const playerStarts = Math.random() < 0.5;
     this.startTurnIntro(playerStarts ? 'player' : 'ai', true);
-  }
-
-  public setPrepTool(tool: PrepBuildTool): void {
-    this.prepTool = tool;
-    this.isDrawingStick = false;
-    this.pushHud(true);
-  }
-
-  public toggleEngines(): void {
-    if (!this.arena.hasPlayerEngines) return;
-    this.enginesActive = !this.enginesActive;
-    this.pushHud(true);
-  }
-
-  public setStickAngle(deg: number): void {
-    this.stickAngleDeg = deg;
-    this.pushHud(true);
-  }
-
-  public clearPrepBlocks(): void {
-    if (this.phase !== 'PREP' || !this.arena.canUndoPrep) return;
-    this.arena.clearAllPrepParts();
-    this.pushHud(true);
   }
 
   public selectWeapon(weaponId: WeaponId): void {
@@ -293,12 +281,6 @@ export class GameEngine {
     this.selectedWeapon = this.selectedWeapon === weaponId ? null : weaponId;
     this.moveDir = 0;
     this.isPointerDown = false;
-    this.pushHud(true);
-  }
-
-  public undoPrepBlock(): void {
-    if (this.phase !== 'PREP' || !this.arena.canUndoPrep) return;
-    this.arena.undoLastPrepPart();
     this.pushHud(true);
   }
 
@@ -331,7 +313,10 @@ export class GameEngine {
     this.camera.focusFighter(targetFighter.x, targetFighter.y, side, true);
     this.bannerText = side === 'player' ? 'YOU' : 'ENEMY';
     if (firstTurn) {
-      this.showToast(side === 'player' ? 'YOU GO FIRST!' : 'ENEMY GOES FIRST!', TURN_INTRO_DELAY_MS);
+      this.showToast(
+        `${this.currentMap.name.toUpperCase()} • ${side === 'player' ? 'YOU FIRST!' : 'ENEMY FIRST!'}`,
+        TURN_INTRO_DELAY_MS + 450
+      );
     } else {
       this.showToast(side === 'player' ? 'YOUR TURN' : 'ENEMY TURN', TURN_INTRO_DELAY_MS);
     }
@@ -371,22 +356,6 @@ export class GameEngine {
       return;
     }
 
-    if (this.aiPlan.type === 'REINFORCE') {
-      this.floatingTexts.push({
-        x: this.ai.x,
-        y: this.ai.y - 45,
-        vy: -0.9,
-        text: 'ENEMY REINFORCED',
-        color: '#93c5fd',
-        lifeMs: 1000,
-        maxLifeMs: 1000,
-        scale: 1,
-      });
-      this.aiPlan = null;
-      this.enterPostAction('ai');
-      return;
-    }
-
     const shot = this.aiController.computeShot(
       this.ai.x,
       this.ai.y,
@@ -418,6 +387,7 @@ export class GameEngine {
   }
 
   private checkKO(): boolean {
+    if (this.phase === 'KO_DELAY' || this.phase === 'GAME_OVER') return true;
     if (!this.player.isAlive && !this.ai.isAlive) {
       this.startKoDelay('draw', 'Double knockout!');
       return true;
@@ -440,9 +410,9 @@ export class GameEngine {
     this.pendingKoReason = reason;
     this.showToast('KNOCKOUT!', KO_DELAY_MS);
     if (winner === 'player') {
-      this.camera.follow(this.ai.x, this.ai.y - 30, 0.95, 0.005);
+      this.camera.follow(this.ai.x, this.ai.y - 30, 0.9, 0.005);
     } else if (winner === 'ai') {
-      this.camera.follow(this.player.x, this.player.y - 30, 0.95, 0.005);
+      this.camera.follow(this.player.x, this.player.y - 30, 0.9, 0.005);
     }
     this.pushHud(true);
   }
@@ -452,7 +422,15 @@ export class GameEngine {
     this.winner = winner;
     this.winReason = reason;
     this.bannerText = winner === 'player' ? 'VICTORY!' : winner === 'ai' ? 'DEFEAT!' : 'DRAW!';
-    this.coinDelta = this.profileStore.recordMatchResult(winner);
+    const res = this.profileStore.recordMatchResult(winner, {
+      botId: this.activeBlueprint.id,
+      botName: this.activeBlueprint.name,
+      mapName: this.currentMap.name,
+      damageDealt: this.player.damageDealt,
+    });
+    this.coinDelta = res.coinDelta;
+    this.xpGain = res.xpGain;
+    this.leveledUp = res.leveledUp;
     this.pushHud(true);
   }
 
@@ -466,37 +444,8 @@ export class GameEngine {
     };
 
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (this.paused) return;
+      if (this.paused || this.phase !== 'PLAYER_TURN') return;
       const pos = getCanvasPos(e);
-
-      if (this.phase === 'PREP') {
-        this.canvas.setPointerCapture(e.pointerId);
-        const world = this.camera.screenToWorld(pos.x, pos.y);
-        const fighterBodies = [...this.player.parts, ...this.ai.parts];
-
-        if (this.prepTool === 'wheel') {
-          this.arena.placeWheel('player', world.x, world.y, fighterBodies);
-          this.pushHud(true);
-          return;
-        }
-        if (this.prepTool === 'engine') {
-          this.arena.placeEngine('player', world.x, world.y, this.stickAngleDeg, fighterBodies);
-          this.pushHud(true);
-          return;
-        }
-
-        const snapped = this.arena.snapPoint(world.x, world.y, 'player');
-        this.isDrawingStick = true;
-        this.dragStart = pos;
-        this.dragCurrent = pos;
-        this.prepDragStartWorld = { x: snapped.x, y: snapped.y };
-        this.prepDragEndWorld = { x: snapped.x, y: snapped.y };
-        this.prepStartSnapped = snapped.snapped;
-        this.prepEndSnapped = snapped.snapped;
-        return;
-      }
-
-      if (this.phase !== 'PLAYER_TURN') return;
 
       this.canvas.setPointerCapture(e.pointerId);
       this.isPointerDown = true;
@@ -508,17 +457,7 @@ export class GameEngine {
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (this.paused) return;
-      if (this.isDrawingStick && this.phase === 'PREP') {
-        this.dragCurrent = getCanvasPos(e);
-        const world = this.camera.screenToWorld(this.dragCurrent.x, this.dragCurrent.y);
-        const snapped = this.arena.snapPoint(world.x, world.y, 'player');
-        this.prepDragEndWorld = { x: snapped.x, y: snapped.y };
-        this.prepEndSnapped = snapped.snapped;
-        return;
-      }
-
-      if (!this.isPointerDown) return;
+      if (!this.isPointerDown || this.paused) return;
       this.dragCurrent = getCanvasPos(e);
 
       if (this.selectedWeapon) {
@@ -552,43 +491,6 @@ export class GameEngine {
     });
 
     const endPointer = () => {
-      if (this.isDrawingStick && this.phase === 'PREP') {
-        this.isDrawingStick = false;
-        const screenDragDist = Math.hypot(
-          this.dragCurrent.x - this.dragStart.x,
-          this.dragCurrent.y - this.dragStart.y
-        );
-        const fighterBodies = [...this.player.parts, ...this.ai.parts];
-
-        if (screenDragDist >= 18) {
-          this.arena.placeStick(
-            'player',
-            this.prepDragStartWorld.x,
-            this.prepDragStartWorld.y,
-            this.prepDragEndWorld.x,
-            this.prepDragEndWorld.y,
-            fighterBodies
-          );
-        } else {
-          // Quick tap: place a default-length stick centered at tap with chosen stickAngleDeg
-          const rad = (this.stickAngleDeg * Math.PI) / 180;
-          const half = BLOCKS.wood.defaultLength * 0.5;
-          const cx = this.prepDragStartWorld.x;
-          const cy = this.prepDragStartWorld.y;
-          this.arena.placeStick(
-            'player',
-            cx - Math.cos(rad) * half,
-            cy - Math.sin(rad) * half,
-            cx + Math.cos(rad) * half,
-            cy + Math.sin(rad) * half,
-            fighterBodies
-          );
-        }
-
-        this.pushHud(true);
-        return;
-      }
-
       if (!this.isPointerDown) return;
       this.isPointerDown = false;
       this.moveDir = 0;
@@ -660,14 +562,7 @@ export class GameEngine {
       }
     }
 
-    if (this.phase === 'PREP') {
-      this.prepTimeRemaining = Math.max(0, this.prepTimeRemaining - dtMs / 1000);
-      if (this.prepTimeRemaining <= 0) {
-        this.startBattleFromPrep();
-      }
-      this.camera.update(dtMs);
-      return;
-    } else if (this.phase === 'TURN_INTRO') {
+    if (this.phase === 'TURN_INTRO') {
       this.phaseTimerMs -= dtMs;
       if (this.phaseTimerMs <= 0) {
         if (this.activeSide === 'player') {
@@ -732,6 +627,12 @@ export class GameEngine {
       }
     }
 
+    // Autonomous bots act continuously in every combat phase!
+    if (this.phase !== 'GAME_OVER') {
+      this.botSystem.update(dtMs, { player: this.player, ai: this.ai }, this.arena);
+      this.checkKO();
+    }
+
     // Local fluid water physics for fighters & blocks
     const pWater = this.arena.getWaterAt(this.player.x);
     if (this.player.applyWaterPhysics(pWater, this.arena.getTerrainHeight(this.player.x)) && pWater) {
@@ -741,17 +642,6 @@ export class GameEngine {
     if (this.ai.applyWaterPhysics(aWater, this.arena.getTerrainHeight(this.ai.x)) && aWater) {
       this.weapons.spawnWaterSplash(this.ai.x, aWater.surfaceY);
     }
-    for (const b of this.arena.blocks) {
-      const bWater = this.arena.getWaterAt(b.body.position.x);
-      if (bWater && b.body.position.y > bWater.surfaceY) {
-        Matter.Body.setVelocity(b.body, {
-          x: b.body.velocity.x * 0.92,
-          y: b.body.velocity.y * 0.9 - 0.15,
-        });
-      }
-    }
-
-    this.arena.updateEngines(dtMs, this.enginesActive);
 
     this.particles.push(...this.player.emitBloodParticles(dtMs));
     this.particles.push(...this.ai.emitBloodParticles(dtMs));
@@ -804,15 +694,12 @@ export class GameEngine {
       return false;
     }
 
-    // 1. Steep uphill terrain slope check
     const curY = this.arena.getTerrainHeight(fighter.x);
     const aheadY = this.arena.getTerrainHeight(fighter.x + dir * 24);
-    const rise = curY - aheadY; // positive means uphill
-    if (rise > 18) {
+    if (curY - aheadY > 18) {
       return true;
     }
 
-    // 2. Destructible cover block wall check
     for (const b of this.arena.blocks) {
       const dx = (b.body.position.x - fighter.x) * dir;
       if (dx >= 8 && dx <= b.width * 0.5 + 24) {
@@ -833,23 +720,10 @@ export class GameEngine {
     const ctx = this.ctx;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    // 3-layer parallax background (remote, middle, close)
     renderParallaxBackground(ctx, this.currentMap, this.camera.x, w, h);
 
     ctx.save();
     this.camera.applyTransform(ctx);
-
-    if (this.phase === 'PREP') {
-      ctx.save();
-      ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
-      ctx.strokeStyle = 'rgba(96, 165, 250, 0.5)';
-      ctx.setLineDash([10, 8]);
-      ctx.lineWidth = 2;
-      ctx.fillRect(PLAYER_ZONE.minX, 140, PLAYER_ZONE.maxX - PLAYER_ZONE.minX, 660);
-      ctx.strokeRect(PLAYER_ZONE.minX, 140, PLAYER_ZONE.maxX - PLAYER_ZONE.minX, 660);
-      ctx.restore();
-    }
 
     this.arena.render(ctx, (x, y) => this.fog.isVisible(x, y));
 
@@ -886,59 +760,9 @@ export class GameEngine {
 
     this.fog.render(ctx);
 
-    // Temporarily render all fortifications above fog for experimentation
-    this.arena.renderBlocks(ctx, this.enginesActive);
-
-    // Live stick preview while dragging in PREP
-    if (this.phase === 'PREP' && this.isDrawingStick) {
-      const dist = Math.hypot(
-        this.dragCurrent.x - this.dragStart.x,
-        this.dragCurrent.y - this.dragStart.y
-      );
-      let x1 = this.prepDragStartWorld.x;
-      let y1 = this.prepDragStartWorld.y;
-      let x2 = this.prepDragEndWorld.x;
-      let y2 = this.prepDragEndWorld.y;
-      if (dist < 18) {
-        const rad = (this.stickAngleDeg * Math.PI) / 180;
-        const half = BLOCKS.wood.defaultLength * 0.5;
-        x1 = this.prepDragStartWorld.x - Math.cos(rad) * half;
-        y1 = this.prepDragStartWorld.y - Math.sin(rad) * half;
-        x2 = this.prepDragStartWorld.x + Math.cos(rad) * half;
-        y2 = this.prepDragStartWorld.y + Math.sin(rad) * half;
-      }
-
-      const g = this.arena.computeStickGeometry(x1, y1, x2, y2);
-      const valid = this.arena.canPlaceStick('player', x1, y1, x2, y2, [
-        ...this.player.parts,
-        ...this.ai.parts,
-      ]);
-
-      ctx.save();
-      ctx.translate(g.cx, g.cy);
-      ctx.rotate(g.angle);
-      ctx.fillStyle = valid ? 'rgba(74, 222, 128, 0.45)' : 'rgba(248, 113, 113, 0.45)';
-      ctx.strokeStyle = valid ? '#4ade80' : '#f87171';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-g.length / 2, -BLOCKS.wood.thickness / 2, g.length, BLOCKS.wood.thickness, 3);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-
-      if (this.prepStartSnapped) {
-        ctx.fillStyle = '#fde047';
-        ctx.beginPath();
-        ctx.arc(g.x1, g.y1, 5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (this.prepEndSnapped && dist >= 18) {
-        ctx.fillStyle = '#fde047';
-        ctx.beginPath();
-        ctx.arc(g.x2, g.y2, 5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
+    // Temporarily render fortifications & bots above fog for experimentation
+    this.arena.renderBlocks(ctx, false);
+    this.botSystem.render(ctx);
 
     for (const t of this.floatingTexts) {
       ctx.save();
@@ -981,7 +805,7 @@ export class GameEngine {
           ctx.fillText(`${Math.round(this.aimPower * 100)}%`, this.dragStart.x + 14, this.dragStart.y - 12);
         }
         ctx.restore();
-      } else if (this.phase === 'PLAYER_TURN') {
+      } else {
         ctx.save();
         ctx.strokeStyle = 'rgba(96, 165, 250, 0.65)';
         ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
@@ -1014,7 +838,6 @@ export class GameEngine {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, h);
 
-    // Fluid water columns on minimap
     ctx.fillStyle = 'rgba(14, 165, 233, 0.55)';
     for (let i = 0; i < this.arena.terrainPoints.length; i++) {
       const d = this.arena.waterDepth[i];
@@ -1035,9 +858,11 @@ export class GameEngine {
       ctx.fill();
     }
 
-    for (const b of this.arena.blocks) {
-      ctx.fillStyle = b.side === 'player' ? '#60a5fa' : '#f87171';
-      ctx.fillRect(b.body.position.x * sx - 2, b.body.position.y * sy - 2, 4, 4);
+    for (const bot of this.botSystem.bots) {
+      if (!bot.isAlive) continue;
+      const c = this.botSystem.getBotCenter(bot);
+      ctx.fillStyle = bot.side === 'player' ? '#93c5fd' : '#fca5a5';
+      ctx.fillRect(c.x * sx - 3, c.y * sy - 3, 6, 4);
     }
 
     ctx.fillStyle = '#3b82f6';
@@ -1104,6 +929,9 @@ export class GameEngine {
   private pushHud(force: boolean): void {
     if (!force && this.phase === 'GAME_OVER') return;
     const profile = this.profileStore.getProfile();
+    const pBot = this.botSystem.getBot('player');
+    const aBot = this.botSystem.getBot('ai');
+
     this.onHudUpdate({
       phase: this.phase,
       activeTool: this.getActiveTool(),
@@ -1111,31 +939,29 @@ export class GameEngine {
       turnTimeRemaining: Math.ceil(this.turnTimeRemaining),
       turnDurationSec: profile.settings.turnTimeSec,
       activeSide: this.activeSide,
-      prepTimeRemaining: Math.ceil(this.prepTimeRemaining),
-      prepTool: this.prepTool,
-      stickAngleDeg: this.stickAngleDeg,
-      prepStickCount: this.arena.playerStickCount,
-      prepWheelCount: this.arena.playerWheelCount,
-      prepEngineCount: this.arena.playerEngineCount,
-      hasEngines: this.arena.hasPlayerEngines,
-      enginesActive: this.enginesActive,
       mapName: this.currentMap.name,
       selectedWeapon: this.selectedWeapon,
       playerAmmo: { ...this.playerAmmo },
       playerHp: this.player.hp,
       playerMaxHp: this.player.maxHp,
       playerDamageDealt: this.player.damageDealt,
+      playerBotHp: pBot?.hp ?? 0,
+      playerBotMaxHp: pBot?.maxHp ?? 0,
       aiHp: this.ai.hp,
       aiMaxHp: this.ai.maxHp,
       aiDamageDealt: this.ai.damageDealt,
+      aiBotHp: aBot?.hp ?? 0,
+      aiBotMaxHp: aBot?.maxHp ?? 0,
       coins: profile.coins,
       coinDelta: this.coinDelta,
+      xpGain: this.xpGain,
+      leveledUp: this.leveledUp,
+      playerLevel: profile.level,
       playerFloatingInWater: this.player.isFloatingInWater,
       bannerText: this.bannerText,
       toastText: this.toastText,
       winner: this.winner,
       winReason: this.winReason,
-      canUndoPrep: this.arena.canUndoPrep,
     });
   }
 

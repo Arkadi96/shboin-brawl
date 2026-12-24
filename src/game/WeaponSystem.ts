@@ -7,6 +7,7 @@ import {
 } from '../config/constants';
 import { WEAPONS, type WeaponConfig } from '../config/weapons';
 import type { Arena, CoverBlock } from './Arena';
+import type { BotBodyMeta, BotSystem } from './BotSystem';
 import type { Camera } from './Camera';
 import type { FogOfWar } from './FogOfWar';
 import type { RagdollFighter } from './RagdollFighter';
@@ -47,6 +48,7 @@ export class WeaponSystem {
   private readonly camera: Camera;
   private readonly fighters: Record<Side, RagdollFighter>;
   private readonly callbacks: WeaponSystemCallbacks;
+  private botSystem?: BotSystem;
 
   public projectiles: ActiveProjectile[] = [];
   public firePatches: FirePatch[] = [];
@@ -70,6 +72,10 @@ export class WeaponSystem {
     Matter.Events.on(this.engine, 'collisionStart', (event) => {
       this.handleCollisions(event.pairs);
     });
+  }
+
+  public setBotSystem(botSystem: BotSystem): void {
+    this.botSystem = botSystem;
   }
 
   public get hasActiveProjectiles(): boolean {
@@ -292,6 +298,10 @@ export class WeaponSystem {
     if (fighterMeta && fighterMeta.side === proj.owner) {
       return;
     }
+    const botMeta = other.plugin?.bot as BotBodyMeta | undefined;
+    if (botMeta && botMeta.side === proj.owner) {
+      return;
+    }
 
     if (proj.config.isSticky) {
       if (!proj.stuck) {
@@ -401,6 +411,13 @@ export class WeaponSystem {
       });
 
       this.spawnImpactSparks(pos.x, pos.y, '#ef4444', 8);
+    } else if (botMeta && this.botSystem) {
+      const targetBot = this.botSystem.getBotById(botMeta.botId);
+      if (targetBot && targetBot.isAlive) {
+        this.botSystem.damageBot(targetBot, proj.config.baseDamage, pos);
+        this.callbacks.onDamageDealt(proj.owner, proj.config.baseDamage);
+      }
+      this.spawnImpactSparks(pos.x, pos.y, '#cbd5e1', 6);
     } else if (other.plugin?.block) {
       const block = other.plugin.block as CoverBlock;
       this.arena.damageBlock(block, proj.config.blockDamage);
@@ -581,6 +598,22 @@ export class WeaponSystem {
       if (dist <= radius) {
         const falloff = Math.max(0.3, 1 - dist / radius);
         this.arena.damageBlock(block, proj.config.blockDamage * falloff);
+      }
+    }
+
+    if (this.botSystem) {
+      for (const bot of this.botSystem.bots) {
+        if (!bot.isAlive) continue;
+        const c = this.botSystem.getBotCenter(bot);
+        const dist = Math.hypot(c.x - pos.x, c.y - pos.y);
+        if (dist <= radius) {
+          const falloff = Math.max(0.3, 1 - dist / radius);
+          const dmg = Math.round(proj.config.baseDamage * falloff);
+          this.botSystem.damageBot(bot, dmg, c);
+          if (bot.side !== proj.owner) {
+            this.callbacks.onDamageDealt(proj.owner, dmg);
+          }
+        }
       }
     }
 

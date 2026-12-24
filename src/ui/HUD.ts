@@ -1,7 +1,6 @@
-import { MAX_PREP_ENGINES, MAX_PREP_STICKS, MAX_PREP_WHEELS } from '../config/constants';
 import { WEAPON_ORDER, WEAPONS } from '../config/weapons';
 import type { GameEngine } from '../game/GameEngine';
-import type { GameHudState, PrepBuildTool } from '../game/types';
+import type { GameHudState } from '../game/types';
 
 export class HUD {
   private readonly root: HTMLElement;
@@ -17,7 +16,6 @@ export class HUD {
   private aiDmgText: HTMLElement | null = null;
   private bannerTitle: HTMLElement | null = null;
   private toastEl: HTMLElement | null = null;
-  private prepTimerEl: HTMLElement | null = null;
   private minimapWrap: HTMLElement | null = null;
   private minimapCollapseTimer: number | null = null;
   private minimapScrubbing = false;
@@ -38,15 +36,7 @@ export class HUD {
       state.phase,
       state.activeTool,
       state.turnNumber,
-      state.prepTool,
-      state.stickAngleDeg,
-      state.prepStickCount,
-      state.prepWheelCount,
-      state.prepEngineCount,
-      state.hasEngines ? '1' : '0',
-      state.enginesActive ? '1' : '0',
       state.selectedWeapon ?? '',
-      state.canUndoPrep ? '1' : '0',
       state.coins,
       state.playerFloatingInWater ? '1' : '0',
       ammoKey,
@@ -67,20 +57,21 @@ export class HUD {
       this.playerHpFill.style.width = `${Math.max(0, (state.playerHp / state.playerMaxHp) * 100)}%`;
     }
     if (this.playerDmgText) {
-      this.playerDmgText.textContent = `🪙 ${state.coins} • DMG: ${state.playerDamageDealt}`;
+      const botStr = state.playerBotMaxHp > 0 ? ` • 🤖 ${state.playerBotHp}` : '';
+      this.playerDmgText.textContent = `🪙 ${state.coins} • DMG: ${state.playerDamageDealt}${botStr}`;
     }
 
     if (this.aiHpText) this.aiHpText.textContent = `${state.aiHp}/${state.aiMaxHp}`;
     if (this.aiHpFill) {
       this.aiHpFill.style.width = `${Math.max(0, (state.aiHp / state.aiMaxHp) * 100)}%`;
     }
-    if (this.aiDmgText) this.aiDmgText.textContent = `DMG: ${state.aiDamageDealt}`;
+    if (this.aiDmgText) {
+      const botStr = state.aiBotMaxHp > 0 ? `🤖 ${state.aiBotHp} • ` : '';
+      this.aiDmgText.textContent = `${botStr}DMG: ${state.aiDamageDealt}`;
+    }
 
     if (this.bannerTitle) {
-      if (state.phase === 'PREP') {
-        this.bannerTitle.textContent = `${state.prepTimeRemaining}`;
-        this.bannerTitle.className = `timer-num ${state.prepTimeRemaining <= 5 ? 'urgent' : ''}`;
-      } else if (state.phase === 'PLAYER_TURN') {
+      if (state.phase === 'PLAYER_TURN') {
         this.bannerTitle.textContent = `${state.turnTimeRemaining}`;
         this.bannerTitle.className = `timer-num ${state.turnTimeRemaining <= 5 ? 'urgent' : ''}`;
       } else {
@@ -96,9 +87,6 @@ export class HUD {
         this.toastEl.classList.remove('visible');
       }
     }
-    if (this.prepTimerEl) {
-      this.prepTimerEl.textContent = `🪵 ${state.prepStickCount} • ⏱ ${state.prepTimeRemaining}s`;
-    }
   }
 
   private rebuild(state: GameHudState): void {
@@ -112,7 +100,7 @@ export class HUD {
     const playerCard = document.createElement('div');
     playerCard.className = 'fighter-card player';
     playerCard.innerHTML = `
-      <div class="fighter-header"><span>YOU</span><span data-el="p-hp"></span></div>
+      <div class="fighter-header"><span>YOU (Lv.${state.playerLevel})</span><span data-el="p-hp"></span></div>
       <div class="hp-track"><div class="hp-fill player" data-el="p-fill"></div></div>
       <div class="dmg-stat" data-el="p-dmg"></div>
     `;
@@ -161,70 +149,7 @@ export class HUD {
     const bottom = document.createElement('div');
     bottom.className = 'hud-bottom';
 
-    if (state.phase === 'PREP') {
-      const toolsGroup = document.createElement('div');
-      toolsGroup.className = 'btn-group';
-      const tools: Array<{ id: PrepBuildTool; label: string; count: number; max: number }> = [
-        { id: 'wood', label: '🪵 Wood', count: state.prepStickCount, max: MAX_PREP_STICKS },
-        { id: 'wheel', label: '⚙️ Wheel', count: state.prepWheelCount, max: MAX_PREP_WHEELS },
-        { id: 'engine', label: '🚀 Engine', count: state.prepEngineCount, max: MAX_PREP_ENGINES },
-      ];
-      for (const t of tools) {
-        const btn = document.createElement('button');
-        const full = t.count >= t.max;
-        btn.className = `btn compact ${state.prepTool === t.id ? 'active' : ''}`;
-        btn.disabled = full;
-        btn.innerHTML = `${t.label} <span class="badge">${t.count}/${t.max}</span>`;
-        btn.addEventListener('click', () => this.engine.setPrepTool(t.id));
-        toolsGroup.appendChild(btn);
-      }
-
-      const anglesGroup = document.createElement('div');
-      anglesGroup.className = 'btn-group';
-      if (state.prepTool === 'wood' || state.prepTool === 'engine') {
-        const presets: Array<{ deg: number; label: string }> = [
-          { deg: 0, label: '0°' },
-          { deg: 90, label: '90°' },
-          { deg: -45, label: '-45°' },
-          { deg: 45, label: '45°' },
-          ...(state.prepTool === 'engine' ? [{ deg: 180, label: '180°' }] : []),
-        ];
-        for (const p of presets) {
-          const btn = document.createElement('button');
-          btn.className = `btn compact ${state.stickAngleDeg === p.deg ? 'active' : ''}`;
-          btn.textContent = p.label;
-          btn.addEventListener('click', () => this.engine.setStickAngle(p.deg));
-          anglesGroup.appendChild(btn);
-        }
-      }
-
-      const timerPill = document.createElement('div');
-      timerPill.className = 'info-pill';
-      this.prepTimerEl = timerPill;
-
-      const actionsGroup = document.createElement('div');
-      actionsGroup.className = 'btn-group';
-
-      const undoBtn = document.createElement('button');
-      undoBtn.className = 'btn compact';
-      undoBtn.textContent = 'Undo';
-      undoBtn.disabled = !state.canUndoPrep;
-      undoBtn.addEventListener('click', () => this.engine.undoPrepBlock());
-
-      const clearBtn = document.createElement('button');
-      clearBtn.className = 'btn compact';
-      clearBtn.textContent = 'Clear';
-      clearBtn.disabled = !state.canUndoPrep;
-      clearBtn.addEventListener('click', () => this.engine.clearPrepBlocks());
-
-      const startBtn = document.createElement('button');
-      startBtn.className = 'btn primary compact';
-      startBtn.textContent = 'Start';
-      startBtn.addEventListener('click', () => this.engine.startBattleFromPrep());
-
-      actionsGroup.append(undoBtn, clearBtn, startBtn);
-      bottom.append(toolsGroup, anglesGroup, timerPill, actionsGroup);
-    } else if (state.phase === 'PLAYER_TURN') {
+    if (state.phase === 'PLAYER_TURN') {
       const shootGroup = document.createElement('div');
       shootGroup.className = 'btn-group';
       const shootLabel = document.createElement('span');
@@ -242,14 +167,6 @@ export class HUD {
         btn.innerHTML = `${cfg.shortName} <span class="badge">${ammoLabel}</span>`;
         btn.addEventListener('click', () => this.engine.selectWeapon(wId));
         shootGroup.appendChild(btn);
-      }
-
-      if (state.hasEngines) {
-        const engBtn = document.createElement('button');
-        engBtn.className = `btn compact ${state.enginesActive ? 'primary' : ''}`;
-        engBtn.textContent = state.enginesActive ? '🚀 ON' : '🚀 OFF';
-        engBtn.addEventListener('click', () => this.engine.toggleEngines());
-        shootGroup.appendChild(engBtn);
       }
 
       const hint = document.createElement('span');
@@ -292,10 +209,10 @@ export class HUD {
       overlay.innerHTML = `
         <div class="gameover-card">
           <h1>${title}</h1>
-          <p>${state.winReason}</p>
+          <p>${state.winReason}${state.leveledUp ? ` • <strong>LEVEL UP! (Lv.${state.playerLevel})</strong>` : ''}</p>
           <div class="gameover-stats">
             <div><strong>You</strong><br/>HP: ${state.playerHp}<br/>DMG: ${state.playerDamageDealt}</div>
-            <div><strong>Coins</strong><br/>${deltaStr}<br/>Total: ${state.coins}</div>
+            <div><strong>Rewards</strong><br/>${deltaStr}<br/>+${state.xpGain} XP</div>
             <div><strong>Enemy</strong><br/>HP: ${state.aiHp}<br/>DMG: ${state.aiDamageDealt}</div>
           </div>
           <div class="btn-group" style="justify-content:center">

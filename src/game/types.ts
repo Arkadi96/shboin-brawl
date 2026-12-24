@@ -1,7 +1,14 @@
-export type AppScreen = 'MENU' | 'STORE' | 'COLLECTION' | 'SETTINGS' | 'GAME';
+export type AppScreen =
+  | 'MENU'
+  | 'BOT_SELECT'
+  | 'GARAGE'
+  | 'RECORDS'
+  | 'STORE'
+  | 'COLLECTION'
+  | 'SETTINGS'
+  | 'GAME';
 
 export type GamePhase =
-  | 'PREP'
   | 'TURN_INTRO'
   | 'PLAYER_TURN'
   | 'PROJECTILE_FLIGHT'
@@ -11,8 +18,6 @@ export type GamePhase =
   | 'GAME_OVER';
 
 export type ActiveTool = 'MOVE' | 'SHOOT';
-
-export type PrepBuildTool = 'wood' | 'wheel' | 'engine';
 
 export type Side = 'player' | 'ai';
 
@@ -58,29 +63,27 @@ export interface GameHudState {
   turnTimeRemaining: number;
   turnDurationSec: number;
   activeSide: Side;
-  prepTimeRemaining: number;
-  prepTool: PrepBuildTool;
-  stickAngleDeg: number;
-  prepStickCount: number;
-  prepWheelCount: number;
-  prepEngineCount: number;
-  hasEngines: boolean;
-  enginesActive: boolean;
   mapName: string;
   selectedWeapon: WeaponId | null;
   playerAmmo: Record<WeaponId, number>;
   playerHp: number;
   playerMaxHp: number;
   playerDamageDealt: number;
+  playerBotHp: number;
+  playerBotMaxHp: number;
   aiHp: number;
   aiMaxHp: number;
   aiDamageDealt: number;
+  aiBotHp: number;
+  aiBotMaxHp: number;
   coins: number;
   coinDelta: number;
+  xpGain: number;
+  leveledUp: boolean;
+  playerLevel: number;
   playerFloatingInWater: boolean;
   bannerText: string;
   toastText: string;
   winner: Side | 'draw' | null;
   winReason: string;
-  canUndoPrep: boolean;
 }

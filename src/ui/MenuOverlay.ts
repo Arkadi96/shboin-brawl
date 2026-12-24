@@ -1,9 +1,11 @@
+import { calculateBotStats } from '../config/botParts';
 import { SKINS, type SkinCategory } from '../config/skins';
-import type { ProfileStore } from '../game/ProfileStore';
+import { xpForNextLevel, type ProfileStore } from '../game/ProfileStore';
 import type { AppScreen } from '../game/types';
+import { WorkshopOverlay } from './WorkshopOverlay';
 
 export interface MenuCallbacks {
-  onPlay: () => void;
+  onPlay: (botId: string) => void;
   onScreenChange: (screen: AppScreen) => void;
 }
 
@@ -11,6 +13,7 @@ export class MenuOverlay {
   private readonly root: HTMLElement;
   private readonly store: ProfileStore;
   private readonly callbacks: MenuCallbacks;
+  private readonly workshop: WorkshopOverlay;
 
   private screen: AppScreen = 'MENU';
   private storeTab: SkinCategory = 'hat';
@@ -20,9 +23,10 @@ export class MenuOverlay {
     this.root = root;
     this.store = store;
     this.callbacks = callbacks;
+    this.workshop = new WorkshopOverlay(this.root, this.store, () => this.show('MENU'));
 
     this.store.subscribe(() => {
-      if (this.screen !== 'GAME') {
+      if (this.screen !== 'GAME' && this.screen !== 'GARAGE') {
         this.render();
       }
     });
@@ -33,6 +37,11 @@ export class MenuOverlay {
   public show(screen: AppScreen): void {
     this.screen = screen;
     this.callbacks.onScreenChange(screen);
+    if (screen === 'GARAGE') {
+      this.root.style.display = 'flex';
+      this.workshop.open();
+      return;
+    }
     this.render();
   }
 
@@ -45,6 +54,8 @@ export class MenuOverlay {
 
     this.root.style.display = 'flex';
     const profile = this.store.getProfile();
+    const nextXp = xpForNextLevel(profile.level);
+    const xpPct = Math.min(100, Math.round((profile.xp / nextXp) * 100));
 
     if (this.screen === 'MENU') {
       this.root.innerHTML = `
@@ -52,12 +63,17 @@ export class MenuOverlay {
           <div class="menu-header">
             <div>
               <h1 class="game-logo">SHBOIN BRAWL</h1>
-              <div class="menu-sub">2D Tactical Fort & Ragdoll Arena • v0.9</div>
+              <div class="menu-sub">2D Tactical Fort & Bot Arena • v1.0</div>
             </div>
-            <div class="coin-pill">🪙 ${profile.coins} &nbsp;•&nbsp; W ${profile.wins} / L ${profile.losses}</div>
+            <div class="profile-pills">
+              <div class="coin-pill">Lv.${profile.level} (${profile.xp}/${nextXp} XP) • 🪙 ${profile.coins}</div>
+              <div class="xp-bar"><div class="xp-fill" style="width:${xpPct}%"></div></div>
+            </div>
           </div>
           <div class="menu-grid">
             <button class="menu-btn play" data-action="play">⚔️ Play PvC</button>
+            <button class="menu-btn" data-action="garage">🔧 Garage</button>
+            <button class="menu-btn" data-action="records">📊 Records</button>
             <button class="menu-btn" data-action="store">🛒 Store</button>
             <button class="menu-btn" data-action="collection">🎒 Collection</button>
             <button class="menu-btn" data-action="settings">⚙️ Settings</button>
@@ -65,19 +81,113 @@ export class MenuOverlay {
         </div>
       `;
 
-      this.root.querySelector('[data-action="play"]')?.addEventListener('click', () => {
-        this.show('GAME');
-        this.callbacks.onPlay();
+      this.root.querySelector('[data-action="play"]')?.addEventListener('click', () => this.show('BOT_SELECT'));
+      this.root.querySelector('[data-action="garage"]')?.addEventListener('click', () => this.show('GARAGE'));
+      this.root.querySelector('[data-action="records"]')?.addEventListener('click', () => this.show('RECORDS'));
+      this.root.querySelector('[data-action="store"]')?.addEventListener('click', () => this.show('STORE'));
+      this.root.querySelector('[data-action="collection"]')?.addEventListener('click', () => this.show('COLLECTION'));
+      this.root.querySelector('[data-action="settings"]')?.addEventListener('click', () => this.show('SETTINGS'));
+      return;
+    }
+
+    if (this.screen === 'BOT_SELECT') {
+      this.root.innerHTML = `
+        <div class="menu-panel wide">
+          <div class="menu-header">
+            <h2>🤖 Choose Your Robot</h2>
+            <div class="menu-header-right">
+              <button class="btn compact" data-action="garage">🔧 Edit in Garage</button>
+              <button class="btn compact" data-action="back">Back</button>
+            </div>
+          </div>
+          <div class="items-grid">
+            ${profile.blueprints
+              .map((bp) => {
+                const stats = calculateBotStats(bp, profile.partUpgrades);
+                const st = profile.botStats[bp.id];
+                const wr =
+                  st && st.matches > 0
+                    ? `${Math.round((st.wins / st.matches) * 100)}% WR (${st.matches})`
+                    : '0 matches';
+                const isActive = bp.id === profile.activeBotId;
+                return `
+                  <div class="skin-card">
+                    <div class="skin-info">
+                      <div class="skin-name">${bp.name} ${isActive ? '⭐' : ''}</div>
+                      <div class="skin-desc">❤️ ${stats.hp} • ⚔️ ${stats.damage} • 🚀 ${stats.speed} • ${wr}</div>
+                    </div>
+                    <button class="btn primary compact" data-fight="${bp.id}">FIGHT!</button>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `;
+
+      this.root.querySelector('[data-action="back"]')?.addEventListener('click', () => this.show('MENU'));
+      this.root.querySelector('[data-action="garage"]')?.addEventListener('click', () => this.show('GARAGE'));
+      this.root.querySelectorAll<HTMLElement>('[data-fight]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const id = el.dataset.fight!;
+          this.store.setActiveBot(id);
+          this.show('GAME');
+          this.callbacks.onPlay(id);
+        });
       });
-      this.root.querySelector('[data-action="store"]')?.addEventListener('click', () => {
-        this.show('STORE');
-      });
-      this.root.querySelector('[data-action="collection"]')?.addEventListener('click', () => {
-        this.show('COLLECTION');
-      });
-      this.root.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
-        this.show('SETTINGS');
-      });
+      return;
+    }
+
+    if (this.screen === 'RECORDS') {
+      this.root.innerHTML = `
+        <div class="menu-panel wide">
+          <div class="menu-header">
+            <h2>📊 Records & Bot Stats</h2>
+            <div class="menu-header-right">
+              <span class="coin-pill">Lv.${profile.level} • W ${profile.wins} / L ${profile.losses}</span>
+              <button class="btn compact" data-action="back">Back</button>
+            </div>
+          </div>
+          <div class="records-section">
+            <h3>Robot Win Rates</h3>
+            <div class="items-grid">
+              ${profile.blueprints
+                .map((bp) => {
+                  const st = profile.botStats[bp.id] ?? { wins: 0, losses: 0, draws: 0, matches: 0 };
+                  const wr = st.matches > 0 ? Math.round((st.wins / st.matches) * 100) : 0;
+                  return `
+                    <div class="skin-card">
+                      <div class="skin-info">
+                        <div class="skin-name">${bp.name}</div>
+                        <div class="skin-desc">${st.wins}W / ${st.losses}L / ${st.draws}D (${wr}% Win Rate)</div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+            <h3 style="margin-top:12px">Recent Matches (Last 20)</h3>
+            <div class="history-list">
+              ${
+                profile.matchHistory.length === 0
+                  ? `<div class="empty-msg">No matches played yet.</div>`
+                  : profile.matchHistory
+                      .map(
+                        (m) => `
+                          <div class="history-row ${m.result}">
+                            <span><strong>${m.result.toUpperCase()}</strong> • ${m.botName} • ${m.mapName}</span>
+                            <span>DMG ${m.damageDealt} • ${m.coinDelta >= 0 ? `+${m.coinDelta}` : m.coinDelta} 🪙 • +${m.xpGain} XP</span>
+                          </div>
+                        `
+                      )
+                      .join('')
+              }
+            </div>
+          </div>
+        </div>
+      `;
+
+      this.root.querySelector('[data-action="back"]')?.addEventListener('click', () => this.show('MENU'));
       return;
     }
 
@@ -89,12 +199,10 @@ export class MenuOverlay {
             <h2>🛒 Store</h2>
             <div class="menu-header-right">
               <span class="coin-pill">🪙 ${profile.coins}</span>
-              <button class="btn" data-action="back">Back</button>
+              <button class="btn compact" data-action="back">Back</button>
             </div>
           </div>
-          <div class="tab-row">
-            ${this.renderCategoryTabs(this.storeTab)}
-          </div>
+          <div class="tab-row">${this.renderCategoryTabs(this.storeTab)}</div>
           <div class="items-grid">
             ${items
               .map((item) => {
@@ -108,7 +216,7 @@ export class MenuOverlay {
                       <div class="skin-desc">${item.description}</div>
                     </div>
                     <button
-                      class="btn ${owned ? '' : canAfford ? 'primary' : ''}"
+                      class="btn compact ${owned ? '' : canAfford ? 'primary' : ''}"
                       data-buy="${item.id}"
                       ${owned || !canAfford ? 'disabled' : ''}
                     >
@@ -131,8 +239,7 @@ export class MenuOverlay {
       });
       this.root.querySelectorAll<HTMLElement>('[data-buy]').forEach((el) => {
         el.addEventListener('click', () => {
-          const id = el.dataset.buy!;
-          this.store.buySkin(id);
+          this.store.buySkin(el.dataset.buy!);
         });
       });
       return;
@@ -150,12 +257,10 @@ export class MenuOverlay {
             <h2>🎒 Collection</h2>
             <div class="menu-header-right">
               <span class="coin-pill">Equipped: ${equippedId ? SKINS.find((s) => s.id === equippedId)?.name : 'None'}</span>
-              <button class="btn" data-action="back">Back</button>
+              <button class="btn compact" data-action="back">Back</button>
             </div>
           </div>
-          <div class="tab-row">
-            ${this.renderCategoryTabs(this.collectionTab)}
-          </div>
+          <div class="tab-row">${this.renderCategoryTabs(this.collectionTab)}</div>
           <div class="items-grid">
             ${
               items.length === 0
@@ -170,10 +275,7 @@ export class MenuOverlay {
                             <div class="skin-name">${item.name}</div>
                             <div class="skin-desc">${item.description}</div>
                           </div>
-                          <button
-                            class="btn ${isEquipped ? 'active' : 'primary'}"
-                            data-equip="${item.id}"
-                          >
+                          <button class="btn compact ${isEquipped ? 'active' : 'primary'}" data-equip="${item.id}">
                             ${isEquipped ? 'Unequip' : 'Equip'}
                           </button>
                         </div>
@@ -207,12 +309,12 @@ export class MenuOverlay {
         <div class="menu-panel">
           <div class="menu-header">
             <h2>⚙️ Settings</h2>
-            <button class="btn" data-action="back">Back</button>
+            <button class="btn compact" data-action="back">Back</button>
           </div>
           <div class="settings-list">
             <div class="setting-row">
               <span>Show Aim Trajectory</span>
-              <button class="btn ${profile.settings.showTrajectory ? 'primary' : ''}" data-action="toggle-traj">
+              <button class="btn compact ${profile.settings.showTrajectory ? 'primary' : ''}" data-action="toggle-traj">
                 ${profile.settings.showTrajectory ? 'ON' : 'OFF'}
               </button>
             </div>
@@ -222,14 +324,14 @@ export class MenuOverlay {
                 ${[15, 20, 30]
                   .map(
                     (sec) =>
-                      `<button class="btn ${profile.settings.turnTimeSec === sec ? 'active' : ''}" data-turntime="${sec}">${sec}s</button>`
+                      `<button class="btn compact ${profile.settings.turnTimeSec === sec ? 'active' : ''}" data-turntime="${sec}">${sec}s</button>`
                   )
                   .join('')}
               </div>
             </div>
             <div class="setting-row">
-              <span>Reset Coins & Skins</span>
-              <button class="btn warn" data-action="reset">Reset Profile</button>
+              <span>Reset Progress</span>
+              <button class="btn compact warn" data-action="reset">Reset Profile</button>
             </div>
           </div>
         </div>
@@ -259,7 +361,7 @@ export class MenuOverlay {
     return cats
       .map(
         (c) =>
-          `<button class="btn ${active === c.id ? 'active' : ''}" data-cat="${c.id}">${c.label}</button>`
+          `<button class="btn compact ${active === c.id ? 'active' : ''}" data-cat="${c.id}">${c.label}</button>`
       )
       .join('');
   }
