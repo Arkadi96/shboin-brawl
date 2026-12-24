@@ -268,15 +268,15 @@ export class Arena {
     let centerX = impactX;
 
     if (style === 'line') {
-      radius = 34;
-      maxDepth = 24;
-      centerX = impactX + Math.sign(dirX) * 10;
+      radius = 44;
+      maxDepth = 34;
+      centerX = impactX + Math.sign(dirX) * 12;
     } else if (style === 'crater') {
-      radius = 68;
-      maxDepth = 46;
+      radius = 86;
+      maxDepth = 62;
     } else if (style === 'c4') {
-      radius = 112;
-      maxDepth = 90;
+      radius = 165;
+      maxDepth = 145;
     }
 
     const minIdx = Math.max(0, Math.floor((centerX - radius - firstX) / TERRAIN_STEP));
@@ -344,7 +344,7 @@ export class Arena {
       }
     }
 
-    const count = style === 'c4' ? 18 : style === 'crater' ? 12 : 6;
+    const count = style === 'c4' ? 28 : style === 'crater' ? 14 : 7;
     const dirt: Particle[] = [];
     for (let i = 0; i < count; i++) {
       const angle = -Math.PI * (0.15 + Math.random() * 0.7);
@@ -461,7 +461,18 @@ export class Arena {
   }
 
   public updateEngines(dtMs: number, active: boolean): void {
-    if (!active) return;
+    if (!active) {
+      // Lock player wheels so they don't spin/roll unless an engine is pushing them
+      for (const w of this.wheels) {
+        if (w.side !== 'player') continue;
+        Matter.Body.setAngularVelocity(w.body, 0);
+        Matter.Body.setVelocity(w.body, {
+          x: w.body.velocity.x * 0.65,
+          y: w.body.velocity.y,
+        });
+      }
+      return;
+    }
     this.exhaustTimerMs += dtMs;
     const emitExhaust = this.exhaustTimerMs >= 45;
     if (emitExhaust) this.exhaustTimerMs = 0;

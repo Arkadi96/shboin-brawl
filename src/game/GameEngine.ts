@@ -182,6 +182,13 @@ export class GameEngine {
     Matter.World.add(this.engine.world, [this.player.composite, this.ai.composite]);
     this.arena.generateAIFort(AI_ZONE.spawnX);
 
+    // Let fighters and AI fort settle naturally before Prep freezes physics
+    for (let i = 0; i < 25; i++) {
+      this.player.update(1000 / 60);
+      this.ai.update(1000 / 60);
+      Matter.Engine.update(this.engine, 1000 / 60);
+    }
+
     this.weapons = new WeaponSystem(
       this.engine,
       this.arena,
@@ -658,6 +665,8 @@ export class GameEngine {
       if (this.prepTimeRemaining <= 0) {
         this.startBattleFromPrep();
       }
+      this.camera.update(dtMs);
+      return;
     } else if (this.phase === 'TURN_INTRO') {
       this.phaseTimerMs -= dtMs;
       if (this.phaseTimerMs <= 0) {
@@ -742,9 +751,7 @@ export class GameEngine {
       }
     }
 
-    if (this.phase !== 'PREP') {
-      this.arena.updateEngines(dtMs, this.enginesActive);
-    }
+    this.arena.updateEngines(dtMs, this.enginesActive);
 
     this.particles.push(...this.player.emitBloodParticles(dtMs));
     this.particles.push(...this.ai.emitBloodParticles(dtMs));

@@ -14,7 +14,7 @@ export const AI_ZONE = {
   spawnX: 1940,
 } as const;
 
-export const PREP_DURATION_SEC = 45;
+export const PREP_DURATION_SEC = 60;
 export const PREP_BUDGET = 150;
 export const TURN_BUDGET_BONUS = 25;
 
