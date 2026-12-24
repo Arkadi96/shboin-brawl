@@ -12,11 +12,13 @@ export type GamePhase =
 
 export type ActiveTool = 'MOVE' | 'SHOOT';
 
+export type PrepBuildTool = 'wood' | 'wheel' | 'engine';
+
 export type Side = 'player' | 'ai';
 
 export type BodyPart = 'head' | 'torso' | 'limb';
 
-export type WeaponId = 'arbalet' | 'gun' | 'shotgun' | 'f1' | 'c4';
+export type WeaponId = 'arbalet' | 'gun' | 'shotgun' | 'f1' | 'c4' | 'molotov';
 
 export type BlockType = 'wood';
 
@@ -57,8 +59,12 @@ export interface GameHudState {
   turnDurationSec: number;
   activeSide: Side;
   prepTimeRemaining: number;
+  prepTool: PrepBuildTool;
   stickAngleDeg: number;
   prepStickCount: number;
+  hasEngines: boolean;
+  enginesActive: boolean;
+  mapName: string;
   selectedWeapon: WeaponId | null;
   playerAmmo: Record<WeaponId, number>;
   playerHp: number;

@@ -17,6 +17,7 @@ export class AIController {
     shotgun: WEAPONS.shotgun.ammo,
     f1: WEAPONS.f1.ammo,
     c4: WEAPONS.c4.ammo,
+    molotov: WEAPONS.molotov.ammo,
   };
 
   public reset(): void {
@@ -26,6 +27,7 @@ export class AIController {
       shotgun: WEAPONS.shotgun.ammo,
       f1: WEAPONS.f1.ammo,
       c4: WEAPONS.c4.ammo,
+      molotov: WEAPONS.molotov.ammo,
     };
   }
 
@@ -50,13 +52,15 @@ export class AIController {
     const dist = Math.abs((moveTargetX ?? ai.x) - player.x);
     let weaponId: WeaponId = 'arbalet';
     const roll = Math.random();
-    if (this.ammo.f1 > 0 && roll < 0.25) {
+    if (this.ammo.f1 > 0 && roll < 0.22) {
       weaponId = 'f1';
-    } else if (this.ammo.c4 > 0 && roll < 0.4 && dist < 1300) {
+    } else if (this.ammo.molotov > 0 && roll < 0.36) {
+      weaponId = 'molotov';
+    } else if (this.ammo.c4 > 0 && roll < 0.48 && dist < 1300) {
       weaponId = 'c4';
-    } else if (this.ammo.shotgun > 0 && dist < 750 && roll < 0.65) {
+    } else if (this.ammo.shotgun > 0 && dist < 750 && roll < 0.68) {
       weaponId = 'shotgun';
-    } else if (roll < 0.74) {
+    } else if (roll < 0.76) {
       weaponId = 'gun';
     }
 

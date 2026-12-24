@@ -10,9 +10,10 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from '../config/constants';
+import { MAPS, renderParallaxBackground, type MapDefinition } from '../config/maps';
 import { WEAPONS } from '../config/weapons';
 import { AIController, type AIDecision } from './AIController';
-import { Arena, type CoverBlock } from './Arena';
+import { Arena } from './Arena';
 import { Camera } from './Camera';
 import { FogOfWar } from './FogOfWar';
 import type { ProfileStore } from './ProfileStore';
@@ -23,6 +24,7 @@ import type {
   GameHudState,
   GamePhase,
   Particle,
+  PrepBuildTool,
   Side,
   WeaponId,
 } from './types';
@@ -51,10 +53,12 @@ export class GameEngine {
   private activeSide: Side = 'player';
   private turnNumber = 0;
 
+  private currentMap: MapDefinition = MAPS[0];
   private prepTimeRemaining = PREP_DURATION_SEC;
   private turnTimeRemaining = 20;
-  private prepPlacedBlocks: CoverBlock[] = [];
+  private prepTool: PrepBuildTool = 'wood';
   private stickAngleDeg = 0;
+  private enginesActive = false;
   private selectedWeapon: WeaponId | null = null;
 
   private isDrawingStick = false;
@@ -69,6 +73,7 @@ export class GameEngine {
     shotgun: WEAPONS.shotgun.ammo,
     f1: WEAPONS.f1.ammo,
     c4: WEAPONS.c4.ammo,
+    molotov: WEAPONS.molotov.ammo,
   };
 
   private bannerText = 'PREPARE';
@@ -154,17 +159,19 @@ export class GameEngine {
     this.paused = startPaused;
     this.engine = Matter.Engine.create({
       gravity: { x: 0, y: 1, scale: 0.001 },
+      positionIterations: 10,
+      velocityIterations: 8,
     });
 
     this.particles = [];
     this.floatingTexts = [];
-    this.prepPlacedBlocks = [];
+    this.currentMap = MAPS[Math.floor(Math.random() * MAPS.length)];
 
     this.fog = new FogOfWar();
     this.camera = new Camera();
     this.camera.setViewport(this.canvas.clientWidth || 800, this.canvas.clientHeight || 450);
 
-    this.arena = new Arena(this.engine.world, (p) => this.particles.push(...p));
+    this.arena = new Arena(this.engine.world, this.currentMap, (p) => this.particles.push(...p));
     const playerGroundY = this.arena.getTerrainHeight(PLAYER_ZONE.spawnX);
     const aiGroundY = this.arena.getTerrainHeight(AI_ZONE.spawnX);
 
@@ -198,7 +205,9 @@ export class GameEngine {
     this.turnNumber = 0;
     this.prepTimeRemaining = PREP_DURATION_SEC;
     this.turnTimeRemaining = this.profileStore.getProfile().settings.turnTimeSec;
+    this.prepTool = 'wood';
     this.stickAngleDeg = 0;
+    this.enginesActive = false;
     this.selectedWeapon = null;
     this.isDrawingStick = false;
     this.playerAmmo = {
@@ -207,10 +216,11 @@ export class GameEngine {
       shotgun: WEAPONS.shotgun.ammo,
       f1: WEAPONS.f1.ammo,
       c4: WEAPONS.c4.ammo,
+      molotov: WEAPONS.molotov.ammo,
     };
 
     this.bannerText = 'PREP';
-    this.showToast('BUILD YOUR FORT', 1500);
+    this.showToast(`${this.currentMap.name.toUpperCase()} • BUILD!`, 1600);
     this.winner = null;
     this.winReason = '';
     this.coinDelta = 0;
@@ -233,17 +243,26 @@ export class GameEngine {
     this.startTurnIntro(playerStarts ? 'player' : 'ai', true);
   }
 
+  public setPrepTool(tool: PrepBuildTool): void {
+    this.prepTool = tool;
+    this.isDrawingStick = false;
+    this.pushHud(true);
+  }
+
+  public toggleEngines(): void {
+    if (!this.arena.hasPlayerEngines) return;
+    this.enginesActive = !this.enginesActive;
+    this.pushHud(true);
+  }
+
   public setStickAngle(deg: number): void {
     this.stickAngleDeg = deg;
     this.pushHud(true);
   }
 
   public clearPrepBlocks(): void {
-    if (this.phase !== 'PREP' || this.prepPlacedBlocks.length === 0) return;
-    while (this.prepPlacedBlocks.length > 0) {
-      const b = this.prepPlacedBlocks.pop()!;
-      this.arena.removeBlock(b);
-    }
+    if (this.phase !== 'PREP' || !this.arena.canUndoPrep) return;
+    this.arena.clearAllPrepParts();
     this.pushHud(true);
   }
 
@@ -271,9 +290,8 @@ export class GameEngine {
   }
 
   public undoPrepBlock(): void {
-    if (this.phase !== 'PREP' || this.prepPlacedBlocks.length === 0) return;
-    const last = this.prepPlacedBlocks.pop()!;
-    this.arena.removeBlock(last);
+    if (this.phase !== 'PREP' || !this.arena.canUndoPrep) return;
+    this.arena.undoLastPrepPart();
     this.pushHud(true);
   }
 
@@ -447,6 +465,19 @@ export class GameEngine {
       if (this.phase === 'PREP') {
         this.canvas.setPointerCapture(e.pointerId);
         const world = this.camera.screenToWorld(pos.x, pos.y);
+        const fighterBodies = [...this.player.parts, ...this.ai.parts];
+
+        if (this.prepTool === 'wheel') {
+          this.arena.placeWheel('player', world.x, world.y, fighterBodies);
+          this.pushHud(true);
+          return;
+        }
+        if (this.prepTool === 'engine') {
+          this.arena.placeEngine('player', world.x, world.y, this.stickAngleDeg, fighterBodies);
+          this.pushHud(true);
+          return;
+        }
+
         const snapped = this.arena.snapPoint(world.x, world.y, 'player');
         this.isDrawingStick = true;
         this.dragStart = pos;
@@ -521,10 +552,9 @@ export class GameEngine {
           this.dragCurrent.y - this.dragStart.y
         );
         const fighterBodies = [...this.player.parts, ...this.ai.parts];
-        let stick: CoverBlock | null = null;
 
         if (screenDragDist >= 18) {
-          stick = this.arena.placeStick(
+          this.arena.placeStick(
             'player',
             this.prepDragStartWorld.x,
             this.prepDragStartWorld.y,
@@ -538,7 +568,7 @@ export class GameEngine {
           const half = BLOCKS.wood.defaultLength * 0.5;
           const cx = this.prepDragStartWorld.x;
           const cy = this.prepDragStartWorld.y;
-          stick = this.arena.placeStick(
+          this.arena.placeStick(
             'player',
             cx - Math.cos(rad) * half,
             cy - Math.sin(rad) * half,
@@ -548,10 +578,7 @@ export class GameEngine {
           );
         }
 
-        if (stick) {
-          this.prepPlacedBlocks.push(stick);
-          this.pushHud(true);
-        }
+        this.pushHud(true);
         return;
       }
 
@@ -696,23 +723,27 @@ export class GameEngine {
       }
     }
 
-    // Local water physics for fighters & blocks
-    const pLake = this.arena.getLakeAt(this.player.x);
-    if (this.player.applyWaterPhysics(pLake, this.arena.getTerrainHeight(this.player.x)) && pLake) {
-      this.weapons.spawnWaterSplash(this.player.x, pLake.surfaceY);
+    // Local fluid water physics for fighters & blocks
+    const pWater = this.arena.getWaterAt(this.player.x);
+    if (this.player.applyWaterPhysics(pWater, this.arena.getTerrainHeight(this.player.x)) && pWater) {
+      this.weapons.spawnWaterSplash(this.player.x, pWater.surfaceY);
     }
-    const aLake = this.arena.getLakeAt(this.ai.x);
-    if (this.ai.applyWaterPhysics(aLake, this.arena.getTerrainHeight(this.ai.x)) && aLake) {
-      this.weapons.spawnWaterSplash(this.ai.x, aLake.surfaceY);
+    const aWater = this.arena.getWaterAt(this.ai.x);
+    if (this.ai.applyWaterPhysics(aWater, this.arena.getTerrainHeight(this.ai.x)) && aWater) {
+      this.weapons.spawnWaterSplash(this.ai.x, aWater.surfaceY);
     }
     for (const b of this.arena.blocks) {
-      const bLake = this.arena.getLakeAt(b.body.position.x);
-      if (bLake && b.body.position.y > bLake.surfaceY) {
+      const bWater = this.arena.getWaterAt(b.body.position.x);
+      if (bWater && b.body.position.y > bWater.surfaceY) {
         Matter.Body.setVelocity(b.body, {
           x: b.body.velocity.x * 0.92,
           y: b.body.velocity.y * 0.9 - 0.15,
         });
       }
+    }
+
+    if (this.phase !== 'PREP') {
+      this.arena.updateEngines(dtMs, this.enginesActive);
     }
 
     this.particles.push(...this.player.emitBloodParticles(dtMs));
@@ -796,12 +827,8 @@ export class GameEngine {
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, '#0f172a');
-    sky.addColorStop(0.65, '#1e293b');
-    sky.addColorStop(1, '#334155');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, w, h);
+    // 3-layer parallax background (remote, middle, close)
+    renderParallaxBackground(ctx, this.currentMap, this.camera.x, w, h);
 
     ctx.save();
     this.camera.applyTransform(ctx);
@@ -853,7 +880,7 @@ export class GameEngine {
     this.fog.render(ctx);
 
     // Temporarily render all fortifications above fog for experimentation
-    this.arena.renderBlocks(ctx);
+    this.arena.renderBlocks(ctx, this.enginesActive);
 
     // Live stick preview while dragging in PREP
     if (this.phase === 'PREP' && this.isDrawingStick) {
@@ -980,15 +1007,13 @@ export class GameEngine {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, h);
 
-    // Local water lakes on minimap
-    ctx.fillStyle = 'rgba(14, 165, 233, 0.5)';
-    for (const lake of this.arena.lakes) {
-      ctx.fillRect(
-        lake.minX * sx,
-        lake.surfaceY * sy,
-        (lake.maxX - lake.minX) * sx,
-        h - lake.surfaceY * sy
-      );
+    // Fluid water columns on minimap
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.55)';
+    for (let i = 0; i < this.arena.terrainPoints.length; i++) {
+      const d = this.arena.waterDepth[i];
+      if (d < 3) continue;
+      const pt = this.arena.terrainPoints[i];
+      ctx.fillRect(pt.x * sx, (pt.y - d) * sy, 3, d * sy);
     }
 
     if (this.arena.terrainPoints.length > 1) {
@@ -1080,8 +1105,12 @@ export class GameEngine {
       turnDurationSec: profile.settings.turnTimeSec,
       activeSide: this.activeSide,
       prepTimeRemaining: Math.ceil(this.prepTimeRemaining),
+      prepTool: this.prepTool,
       stickAngleDeg: this.stickAngleDeg,
-      prepStickCount: this.prepPlacedBlocks.length,
+      prepStickCount: this.arena.prepCount,
+      hasEngines: this.arena.hasPlayerEngines,
+      enginesActive: this.enginesActive,
+      mapName: this.currentMap.name,
       selectedWeapon: this.selectedWeapon,
       playerAmmo: { ...this.playerAmmo },
       playerHp: this.player.hp,
@@ -1097,7 +1126,7 @@ export class GameEngine {
       toastText: this.toastText,
       winner: this.winner,
       winReason: this.winReason,
-      canUndoPrep: this.prepPlacedBlocks.length > 0,
+      canUndoPrep: this.arena.canUndoPrep,
     });
   }
 

@@ -14,8 +14,9 @@ export interface WeaponConfig {
   knockback: number;
   radius: number;
   color: string;
-  // Explosive / thrown properties
+  // Explosive / thrown / incendiary properties
   isExplosive: boolean;
+  isIncendiary?: boolean;
   isSticky: boolean;
   restitution: number;
   fuseMs: number;
@@ -135,6 +136,29 @@ export const WEAPONS: Record<WeaponId, WeaponConfig> = {
     blockDamage: 110,
     fogRevealRadius: 220,
   },
+  molotov: {
+    id: 'molotov',
+    name: 'Molotov',
+    shortName: 'Molotov',
+    speed: 18,
+    gravityScale: 0.85,
+    baseDamage: 18,
+    headshotBonus: 1.0,
+    ammo: 3,
+    pellets: 1,
+    spreadRad: 0,
+    knockback: 0.05,
+    radius: 7,
+    color: '#f97316',
+    isExplosive: false,
+    isIncendiary: true,
+    isSticky: false,
+    restitution: 0.05,
+    fuseMs: 0,
+    blastRadius: 115,
+    blockDamage: 24,
+    fogRevealRadius: 165,
+  },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['arbalet', 'gun', 'shotgun', 'f1', 'c4'];
+export const WEAPON_ORDER: WeaponId[] = ['arbalet', 'gun', 'shotgun', 'f1', 'c4', 'molotov'];

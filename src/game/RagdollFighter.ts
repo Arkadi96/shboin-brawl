@@ -1,6 +1,5 @@
 import Matter from 'matter-js';
 import { BODY_PART_MULTIPLIERS, FIGHTER_MAX_HP } from '../config/constants';
-import type { Lake } from './Arena';
 import type { EquippedSkins } from './ProfileStore';
 import type { BodyPart, FighterMeta, Particle, Side, WeaponId } from './types';
 
@@ -76,8 +75,10 @@ export class RagdollFighter {
     this.torso = Matter.Bodies.rectangle(spawnX, baseY, 20, 38, partOpts('torso', 0.004));
     this.leftArm = Matter.Bodies.rectangle(spawnX - 13, baseY - 2, 8, 28, partOpts('limb', 0.0015));
     this.rightArm = Matter.Bodies.rectangle(spawnX + 13, baseY - 2, 8, 28, partOpts('limb', 0.0015));
-    this.leftLeg = Matter.Bodies.rectangle(spawnX - 6, baseY + 34, 9, 32, partOpts('limb', 0.0025, 0.9));
-    this.rightLeg = Matter.Bodies.rectangle(spawnX + 6, baseY + 34, 9, 32, partOpts('limb', 0.0025, 0.9));
+    this.leftLeg = Matter.Bodies.rectangle(spawnX - 6, baseY + 34, 9, 32, partOpts('limb', 0.0025, 1.0));
+    this.rightLeg = Matter.Bodies.rectangle(spawnX + 6, baseY + 34, 9, 32, partOpts('limb', 0.0025, 1.0));
+    this.leftLeg.frictionStatic = 2.5;
+    this.rightLeg.frictionStatic = 2.5;
 
     this.parts = [
       this.head,
@@ -364,21 +365,24 @@ export class RagdollFighter {
     }
   }
 
-  public applyWaterPhysics(lake: Lake | null, terrainY: number): boolean {
+  public applyWaterPhysics(
+    water: { surfaceY: number; depth: number } | null,
+    terrainY: number
+  ): boolean {
     const wasInWater = this.inWater;
-    const submerged = lake !== null && this.torso.position.y > lake.surfaceY - 8;
+    const submerged = water !== null && this.torso.position.y > water.surfaceY - 8;
     this.inWater = submerged;
 
     const footY = this.getLowestFootY();
     const touchingFloor = terrainY - footY <= 14;
     this.isFloatingInWater = submerged && !touchingFloor;
 
-    if (submerged && lake) {
-      const targetTorsoY = lake.surfaceY + 4;
+    if (submerged && water) {
+      const targetTorsoY = water.surfaceY + 4;
       const depthError = this.torso.position.y - targetTorsoY;
 
       for (const part of this.parts) {
-        if (part.position.y > lake.surfaceY - 4) {
+        if (part.position.y > water.surfaceY - 4) {
           Matter.Body.setVelocity(part, {
             x: part.velocity.x * 0.88,
             y: part.velocity.y * 0.84 - (depthError > 0 ? 0.58 : 0.16),
@@ -452,6 +456,26 @@ export class RagdollFighter {
     }
 
     if (!movingThisTick && this.stunMs <= 0) {
+      // Crisp ground braking so fighters don't slide down slopes
+      if (Math.abs(this.torso.velocity.y) < 1.8) {
+        Matter.Body.setVelocity(this.torso, {
+          x: this.torso.velocity.x * 0.62,
+          y: this.torso.velocity.y,
+        });
+        if (!this.severedParts.has('leftLeg')) {
+          Matter.Body.setVelocity(this.leftLeg, {
+            x: this.leftLeg.velocity.x * 0.55,
+            y: this.leftLeg.velocity.y,
+          });
+        }
+        if (!this.severedParts.has('rightLeg')) {
+          Matter.Body.setVelocity(this.rightLeg, {
+            x: this.rightLeg.velocity.x * 0.55,
+            y: this.rightLeg.velocity.y,
+          });
+        }
+      }
+
       const airborne = Math.abs(this.torso.velocity.y) > 2.4;
       const targetLegAngle = airborne ? 0.25 : 0;
       if (!this.severedParts.has('leftLeg')) {

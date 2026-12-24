@@ -25,6 +25,15 @@ export interface ActiveProjectile {
   removed: boolean;
 }
 
+export interface FirePatch {
+  x: number;
+  y: number;
+  lifeMs: number;
+  maxLifeMs: number;
+  tickMs: number;
+  owner: Side;
+}
+
 export interface WeaponSystemCallbacks {
   onSpawnParticles: (particles: Particle[]) => void;
   onSpawnFloatingText: (text: FloatingText) => void;
@@ -40,6 +49,7 @@ export class WeaponSystem {
   private readonly callbacks: WeaponSystemCallbacks;
 
   public projectiles: ActiveProjectile[] = [];
+  public firePatches: FirePatch[] = [];
   private nextProjId = 1;
 
   constructor(
@@ -159,11 +169,11 @@ export class WeaponSystem {
       const pos = p.body.position;
       this.fog.revealCircle(pos.x, pos.y, PROJECTILE_FOG_REVEAL_RADIUS);
 
-      // Water splash & drag (only inside local lakes)
-      const lake = this.arena.getLakeAt(pos.x);
-      if (!p.inWater && lake && this.arena.isInWater(pos.x, pos.y)) {
+      // Water splash & drag (only inside local fluid water)
+      const water = this.arena.getWaterAt(pos.x);
+      if (!p.inWater && water && this.arena.isInWater(pos.x, pos.y)) {
         p.inWater = true;
-        this.spawnWaterSplash(pos.x, lake.surfaceY);
+        this.spawnWaterSplash(pos.x, water.surfaceY);
         Matter.Body.setVelocity(p.body, {
           x: p.body.velocity.x * 0.6,
           y: p.body.velocity.y * 0.55,
@@ -193,6 +203,71 @@ export class WeaponSystem {
           this.removeProjectileBody(p);
         }
         this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Update lingering Molotov fire patches
+    for (let i = this.firePatches.length - 1; i >= 0; i--) {
+      const f = this.firePatches[i];
+      f.lifeMs -= dtMs;
+      f.tickMs += dtMs;
+
+      if (f.lifeMs <= 0 || this.arena.isInWater(f.x, f.y - 4)) {
+        if (this.arena.isInWater(f.x, f.y - 4)) {
+          this.spawnImpactSparks(f.x, f.y - 6, '#e2e8f0', 4);
+        }
+        this.firePatches.splice(i, 1);
+        continue;
+      }
+
+      // Emit flickering flame particles
+      if (Math.random() < 0.45) {
+        this.callbacks.onSpawnParticles([
+          {
+            x: f.x + (Math.random() - 0.5) * 20,
+            y: f.y - 4,
+            vx: (Math.random() - 0.5) * 0.8,
+            vy: -1.4 - Math.random() * 1.8,
+            radius: 3.5 + Math.random() * 4,
+            color: Math.random() < 0.45 ? '#fde047' : Math.random() < 0.7 ? '#f97316' : '#ef4444',
+            alpha: 0.9,
+            lifeMs: 260,
+            maxLifeMs: 260,
+            gravity: -0.04,
+          },
+        ]);
+      }
+
+      // Periodic burn damage to fighters & wooden sticks
+      if (f.tickMs >= 500) {
+        f.tickMs = 0;
+        for (const side of ['player', 'ai'] as const) {
+          const fighter = this.fighters[side];
+          if (!fighter.isAlive) continue;
+          if (Math.hypot(fighter.x - f.x, fighter.y - f.y) < 42) {
+            const dealt = fighter.applyHit('torso', 4, { x: 0, y: -0.5 });
+            if (side !== f.owner) {
+              this.callbacks.onDamageDealt(f.owner, dealt);
+            }
+            this.callbacks.onSpawnFloatingText({
+              x: fighter.x,
+              y: fighter.y - 38,
+              vy: -0.9,
+              text: `BURN -${dealt}`,
+              color: '#fb923c',
+              lifeMs: 700,
+              maxLifeMs: 700,
+              scale: 0.95,
+            });
+          }
+        }
+
+        const blockSnap = [...this.arena.blocks];
+        for (const b of blockSnap) {
+          if (Math.hypot(b.body.position.x - f.x, b.body.position.y - f.y) < 48) {
+            this.arena.damageBlock(b, 8);
+          }
+        }
       }
     }
   }
@@ -229,6 +304,11 @@ export class WeaponSystem {
     }
 
     if (proj.config.isExplosive) {
+      return;
+    }
+
+    if (proj.config.isIncendiary) {
+      this.shatterMolotov(proj);
       return;
     }
 
@@ -332,6 +412,62 @@ export class WeaponSystem {
       this.spawnImpactSparks(pos.x, pos.y, '#94a3b8', 5);
     } else {
       this.spawnImpactSparks(pos.x, pos.y, '#94a3b8', 5);
+    }
+
+    this.removeProjectileBody(proj);
+  }
+
+  private shatterMolotov(proj: ActiveProjectile): void {
+    const pos = proj.body.position;
+    const radius = proj.config.blastRadius;
+    this.fog.revealCircle(pos.x, pos.y, proj.config.fogRevealRadius);
+    this.camera.triggerShake(5, 180);
+
+    // Initial glass shatter & splash damage
+    this.spawnImpactSparks(pos.x, pos.y, '#fb923c', 16);
+    for (const side of ['player', 'ai'] as const) {
+      const fighter = this.fighters[side];
+      const dist = Math.hypot(fighter.x - pos.x, fighter.y - pos.y);
+      if (dist <= radius * 0.75) {
+        const falloff = Math.max(0.35, 1 - dist / radius);
+        const dealt = fighter.applyHit('torso', proj.config.baseDamage * falloff, {
+          x: Math.sign(fighter.x - pos.x) * 3,
+          y: -1.5,
+        });
+        if (side !== proj.owner) {
+          this.callbacks.onDamageDealt(proj.owner, dealt);
+        }
+        this.callbacks.onSpawnFloatingText({
+          x: fighter.x,
+          y: fighter.y - 40,
+          vy: -1.1,
+          text: `FIRE -${dealt}`,
+          color: '#fb923c',
+          lifeMs: 950,
+          maxLifeMs: 950,
+          scale: 1.1,
+        });
+      }
+    }
+
+    // Spawn 5 lingering fire patches across impact zone (unless in water)
+    if (this.arena.isInWater(pos.x, pos.y)) {
+      this.spawnImpactSparks(pos.x, pos.y - 8, '#e2e8f0', 14);
+    } else {
+      for (let i = -2; i <= 2; i++) {
+        const fx = Math.max(40, Math.min(WORLD_WIDTH - 40, pos.x + i * 24));
+        const fy = this.arena.getTerrainHeight(fx);
+        if (!this.arena.isInWater(fx, fy - 4)) {
+          this.firePatches.push({
+            x: fx,
+            y: fy,
+            lifeMs: 6500,
+            maxLifeMs: 6500,
+            tickMs: 200,
+            owner: proj.owner,
+          });
+        }
+      }
     }
 
     this.removeProjectileBody(proj);
@@ -507,6 +643,7 @@ export class WeaponSystem {
       }
     }
     this.projectiles = [];
+    this.firePatches = [];
   }
 
   public render(ctx: CanvasRenderingContext2D): void {

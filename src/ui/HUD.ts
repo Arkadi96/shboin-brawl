@@ -1,6 +1,6 @@
 import { WEAPON_ORDER, WEAPONS } from '../config/weapons';
 import type { GameEngine } from '../game/GameEngine';
-import type { GameHudState } from '../game/types';
+import type { GameHudState, PrepBuildTool } from '../game/types';
 
 export class HUD {
   private readonly root: HTMLElement;
@@ -37,8 +37,11 @@ export class HUD {
       state.phase,
       state.activeTool,
       state.turnNumber,
+      state.prepTool,
       state.stickAngleDeg,
       state.prepStickCount,
+      state.hasEngines ? '1' : '0',
+      state.enginesActive ? '1' : '0',
       state.selectedWeapon ?? '',
       state.canUndoPrep ? '1' : '0',
       state.coins,
@@ -156,30 +159,39 @@ export class HUD {
     bottom.className = 'hud-bottom';
 
     if (state.phase === 'PREP') {
-      const anglesGroup = document.createElement('div');
-      anglesGroup.className = 'btn-group';
-      const label = document.createElement('span');
-      label.className = 'cat-label';
-      label.textContent = 'Wood';
-      anglesGroup.appendChild(label);
-
-      const presets: Array<{ deg: number; label: string }> = [
-        { deg: 0, label: '— 0°' },
-        { deg: 90, label: '| 90°' },
-        { deg: -45, label: '/ -45°' },
-        { deg: 45, label: '\\ 45°' },
+      const toolsGroup = document.createElement('div');
+      toolsGroup.className = 'btn-group';
+      const tools: Array<{ id: PrepBuildTool; label: string }> = [
+        { id: 'wood', label: '🪵 Wood' },
+        { id: 'wheel', label: '⚙️ Wheel' },
+        { id: 'engine', label: '🚀 Engine' },
       ];
-      for (const p of presets) {
+      for (const t of tools) {
         const btn = document.createElement('button');
-        btn.className = `btn compact ${state.stickAngleDeg === p.deg ? 'active' : ''}`;
-        btn.textContent = p.label;
-        btn.addEventListener('click', () => this.engine.setStickAngle(p.deg));
-        anglesGroup.appendChild(btn);
+        btn.className = `btn compact ${state.prepTool === t.id ? 'active' : ''}`;
+        btn.textContent = t.label;
+        btn.addEventListener('click', () => this.engine.setPrepTool(t.id));
+        toolsGroup.appendChild(btn);
       }
 
-      const hint = document.createElement('span');
-      hint.className = 'hint-text';
-      hint.textContent = 'Drag or tap to place wood';
+      const anglesGroup = document.createElement('div');
+      anglesGroup.className = 'btn-group';
+      if (state.prepTool === 'wood' || state.prepTool === 'engine') {
+        const presets: Array<{ deg: number; label: string }> = [
+          { deg: 0, label: '0°' },
+          { deg: 90, label: '90°' },
+          { deg: -45, label: '-45°' },
+          { deg: 45, label: '45°' },
+          ...(state.prepTool === 'engine' ? [{ deg: 180, label: '180°' }] : []),
+        ];
+        for (const p of presets) {
+          const btn = document.createElement('button');
+          btn.className = `btn compact ${state.stickAngleDeg === p.deg ? 'active' : ''}`;
+          btn.textContent = p.label;
+          btn.addEventListener('click', () => this.engine.setStickAngle(p.deg));
+          anglesGroup.appendChild(btn);
+        }
+      }
 
       const timerPill = document.createElement('div');
       timerPill.className = 'info-pill';
@@ -202,11 +214,11 @@ export class HUD {
 
       const startBtn = document.createElement('button');
       startBtn.className = 'btn primary compact';
-      startBtn.textContent = 'Start Battle';
+      startBtn.textContent = 'Start';
       startBtn.addEventListener('click', () => this.engine.startBattleFromPrep());
 
       actionsGroup.append(undoBtn, clearBtn, startBtn);
-      bottom.append(anglesGroup, hint, timerPill, actionsGroup);
+      bottom.append(toolsGroup, anglesGroup, timerPill, actionsGroup);
     } else if (state.phase === 'PLAYER_TURN') {
       const shootGroup = document.createElement('div');
       shootGroup.className = 'btn-group';
@@ -225,6 +237,14 @@ export class HUD {
         btn.innerHTML = `${cfg.shortName} <span class="badge">${ammoLabel}</span>`;
         btn.addEventListener('click', () => this.engine.selectWeapon(wId));
         shootGroup.appendChild(btn);
+      }
+
+      if (state.hasEngines) {
+        const engBtn = document.createElement('button');
+        engBtn.className = `btn compact ${state.enginesActive ? 'primary' : ''}`;
+        engBtn.textContent = state.enginesActive ? '🚀 ON' : '🚀 OFF';
+        engBtn.addEventListener('click', () => this.engine.toggleEngines());
+        shootGroup.appendChild(engBtn);
       }
 
       const hint = document.createElement('span');

@@ -1,6 +1,7 @@
 import Matter from 'matter-js';
-import { BLOCKS } from '../config/blocks';
+import { BLOCKS, ENGINE_CONFIG, WHEEL_CONFIG } from '../config/blocks';
 import { AI_ZONE, GROUND_Y, PLAYER_ZONE, WORLD_HEIGHT, WORLD_WIDTH } from '../config/constants';
+import type { MapDefinition } from '../config/maps';
 import type { BlockType, Particle, Side } from './types';
 
 export interface CoverBlock {
@@ -12,6 +13,28 @@ export interface CoverBlock {
   maxHp: number;
   width: number;
   height: number;
+}
+
+export interface WheelPart {
+  id: number;
+  body: Matter.Body;
+  side: Side;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  attachedBlockId: number | null;
+  constraint: Matter.Constraint | null;
+}
+
+export interface EnginePart {
+  id: number;
+  body: Matter.Body;
+  side: Side;
+  hp: number;
+  maxHp: number;
+  angleOffset: number;
+  attachedBlockId: number | null;
+  constraints: Matter.Constraint[];
 }
 
 export interface NailJoint {
@@ -26,17 +49,11 @@ export interface TerrainPoint {
   y: number;
 }
 
-export interface Lake {
-  minX: number;
-  maxX: number;
-  surfaceY: number;
-}
-
 export interface Tree {
   x: number;
   y: number;
   height: number;
-  style: 'pine' | 'oak';
+  style: 'pine' | 'oak' | 'palm';
   hp: number;
 }
 
@@ -52,88 +69,89 @@ const TERRAIN_STEP = 24;
 
 export class Arena {
   public readonly world: Matter.World;
-  public readonly waterLevel = 735;
-  public readonly lakes: Lake[] = [];
+  public readonly map: MapDefinition;
   public readonly terrainPoints: TerrainPoint[] = [];
+  public waterDepth!: Float32Array;
   public segmentBodies: Array<Matter.Body | null> = [];
   public readonly boundaryBodies: Matter.Body[] = [];
+
   public blocks: CoverBlock[] = [];
+  public wheels: WheelPart[] = [];
+  public engines: EnginePart[] = [];
   public nails: NailJoint[] = [];
   public trees: Tree[] = [];
   public birds: Bird[] = [];
 
+  private prepHistory: Array<{ kind: 'stick' | 'wheel' | 'engine'; id: number }> = [];
   private nextBlockId = 1;
   private waterTime = 0;
+  private exhaustTimerMs = 0;
   private onSpawnParticles: (particles: Particle[]) => void;
 
-  constructor(world: Matter.World, onSpawnParticles: (particles: Particle[]) => void) {
+  constructor(
+    world: Matter.World,
+    map: MapDefinition,
+    onSpawnParticles: (particles: Particle[]) => void
+  ) {
     this.world = world;
+    this.map = map;
     this.onSpawnParticles = onSpawnParticles;
 
-    this.generateRandomTerrain();
+    this.generateMapTerrain();
+    this.initFluidWater();
     this.buildAllTerrainSegments();
     this.spawnTrees();
     this.spawnBirds();
   }
 
-  private generateRandomTerrain(): void {
-    const p1 = Math.random() * Math.PI * 2;
-    const p2 = Math.random() * Math.PI * 2;
-    const p3 = Math.random() * Math.PI * 2;
-    const a1 = 36 + Math.random() * 26;
-    const a2 = 16 + Math.random() * 16;
-    const a3 = 7 + Math.random() * 8;
-    const baseHeight = GROUND_Y - 58;
-
-    const lake1X = 1040 + Math.random() * 320;
-    const lake1Half = 145;
-    this.lakes.push({
-      minX: lake1X - lake1Half,
-      maxX: lake1X + lake1Half,
-      surfaceY: this.waterLevel,
-    });
-
-    const hasSecondLake = Math.random() < 0.55;
-    const lake2X = Math.random() < 0.5 ? 730 + Math.random() * 70 : 1590 + Math.random() * 80;
-    const lake2Half = 105;
-    if (hasSecondLake) {
-      this.lakes.push({
-        minX: lake2X - lake2Half,
-        maxX: lake2X + lake2Half,
-        surfaceY: this.waterLevel,
-      });
-    }
-
+  private generateMapTerrain(): void {
     for (let x = -80; x <= WORLD_WIDTH + 80; x += TERRAIN_STEP) {
-      const n1 = Math.sin(x * 0.0028 + p1) * a1;
-      const n2 = Math.sin(x * 0.0068 + p2) * a2;
-      const n3 = Math.cos(x * 0.014 + p3) * a3;
-      let rawY = baseHeight + n1 + n2 + n3;
+      const y = this.map.sampleHeight(x);
+      this.terrainPoints.push({ x, y });
+    }
+  }
 
-      const d1 = Math.abs(x - lake1X);
-      if (d1 < lake1Half) {
-        rawY += Math.cos((d1 / lake1Half) * (Math.PI / 2)) * 145;
-      }
-      if (hasSecondLake) {
-        const d2 = Math.abs(x - lake2X);
-        if (d2 < lake2Half) {
-          rawY += Math.cos((d2 / lake2Half) * (Math.PI / 2)) * 135;
+  private initFluidWater(): void {
+    this.waterDepth = new Float32Array(this.terrainPoints.length);
+    for (let i = 0; i < this.terrainPoints.length; i++) {
+      const pt = this.terrainPoints[i];
+      for (const lake of this.map.initialLakes) {
+        if (pt.x >= lake.minX && pt.x <= lake.maxX) {
+          const depth = Math.max(0, pt.y - lake.surfaceY);
+          if (depth > this.waterDepth[i]) {
+            this.waterDepth[i] = depth;
+          }
         }
       }
+    }
+  }
 
-      const distPlayer = Math.abs(x - PLAYER_ZONE.spawnX);
-      if (distPlayer < 160) {
-        const blend = 1 - distPlayer / 160;
-        rawY = rawY * (1 - blend * 0.75) + 695 * (blend * 0.75);
-      }
-      const distAi = Math.abs(x - AI_ZONE.spawnX);
-      if (distAi < 160) {
-        const blend = 1 - distAi / 160;
-        rawY = rawY * (1 - blend * 0.75) + 695 * (blend * 0.75);
-      }
+  private updateWaterFlow(): void {
+    const n = this.terrainPoints.length;
+    if (n < 2) return;
 
-      const y = Math.max(595, Math.min(WORLD_HEIGHT - 16, rawY));
-      this.terrainPoints.push({ x, y });
+    // 4 relaxation passes per frame so water flows smoothly into blasted voids/craters
+    // while strictly conserving total water volume
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < n - 1; i++) {
+        const dA = this.waterDepth[i];
+        const dB = this.waterDepth[i + 1];
+        if (dA <= 0.1 && dB <= 0.1) continue;
+
+        const surfA = this.terrainPoints[i].y - dA;
+        const surfB = this.terrainPoints[i + 1].y - dB;
+        const diff = surfB - surfA; // positive means A's surface is higher than B's
+
+        if (diff > 0.25 && dA > 0) {
+          const flow = Math.min(dA, diff * 0.28);
+          this.waterDepth[i] -= flow;
+          this.waterDepth[i + 1] += flow;
+        } else if (diff < -0.25 && dB > 0) {
+          const flow = Math.min(dB, -diff * 0.28);
+          this.waterDepth[i + 1] -= flow;
+          this.waterDepth[i] += flow;
+        }
+      }
     }
   }
 
@@ -151,19 +169,22 @@ export class Arena {
     return p0.y + (p1.y - p0.y) * t;
   }
 
-  public getLakeAt(x: number): Lake | null {
-    for (const lake of this.lakes) {
-      if (x >= lake.minX && x <= lake.maxX) {
-        return lake;
-      }
-    }
-    return null;
+  public getWaterAt(x: number): { surfaceY: number; depth: number } | null {
+    if (this.terrainPoints.length === 0) return null;
+    const first = this.terrainPoints[0];
+    const idx = Math.max(0, Math.min(this.terrainPoints.length - 1, Math.round((x - first.x) / TERRAIN_STEP)));
+    const depth = this.waterDepth[idx];
+    if (depth < 4) return null;
+    return {
+      surfaceY: this.terrainPoints[idx].y - depth,
+      depth,
+    };
   }
 
   public isInWater(x: number, y: number): boolean {
-    const lake = this.getLakeAt(x);
-    if (!lake) return false;
-    return y > lake.surfaceY && y < this.getTerrainHeight(x) + 14;
+    const w = this.getWaterAt(x);
+    if (!w) return false;
+    return y > w.surfaceY && y < this.getTerrainHeight(x) + 14;
   }
 
   private createSegmentBody(i: number): Matter.Body {
@@ -183,9 +204,9 @@ export class Arena {
     return Matter.Bodies.rectangle(cx, cy, len + 4, thickness, {
       isStatic: true,
       angle,
-      friction: 0.9,
-      frictionStatic: 1.0,
-      restitution: 0.08,
+      friction: 1.0,
+      frictionStatic: 2.5,
+      restitution: 0.04,
       label: 'ground',
     });
   }
@@ -272,7 +293,14 @@ export class Arena {
       }
 
       if (carve > 1) {
-        pt.y = Math.min(WORLD_HEIGHT - 16, pt.y + carve);
+        const prevY = pt.y;
+        const nextY = Math.min(WORLD_HEIGHT - 16, pt.y + carve);
+        const delta = nextY - prevY;
+        pt.y = nextY;
+        // Keep water surface elevation constant when carving under existing water
+        if (this.waterDepth[i] > 0) {
+          this.waterDepth[i] += delta;
+        }
         modified = true;
       }
     }
@@ -291,7 +319,6 @@ export class Arena {
       Matter.World.add(this.world, next);
     }
 
-    // Remove ground nails whose earth was blown away
     for (let i = this.nails.length - 1; i >= 0; i--) {
       const nail = this.nails[i];
       if (nail.blockBId === null && nail.worldAnchor) {
@@ -319,7 +346,7 @@ export class Arena {
         vx: Math.cos(angle) * spd,
         vy: Math.sin(angle) * spd - 1.5,
         radius: 2.5 + Math.random() * 3.5,
-        color: i % 2 === 0 ? '#5c4033' : '#4d6b41',
+        color: i % 2 === 0 ? '#5c4033' : this.map.grassColor,
         alpha: 1,
         lifeMs: 400 + Math.random() * 250,
         maxLifeMs: 650,
@@ -344,14 +371,21 @@ export class Arena {
       if (Math.abs(x - PLAYER_ZONE.spawnX) < 120 || Math.abs(x - AI_ZONE.spawnX) < 120) {
         continue;
       }
-      if (this.getLakeAt(x)) continue;
+      if (this.getWaterAt(x)) continue;
       const y = this.getTerrainHeight(x);
-      if (y >= this.waterLevel - 12) continue;
+      const style: Tree['style'] =
+        this.map.treeStyle === 'palm'
+          ? 'palm'
+          : this.map.treeStyle === 'pine'
+            ? 'pine'
+            : Math.random() < 0.55
+              ? 'pine'
+              : 'oak';
       this.trees.push({
         x,
         y,
         height: 46 + Math.random() * 28,
-        style: Math.random() < 0.55 ? 'pine' : 'oak',
+        style,
         hp: 40,
       });
     }
@@ -407,11 +441,47 @@ export class Arena {
 
   public update(dtMs: number): void {
     this.waterTime += dtMs * 0.004;
+    this.updateWaterFlow();
+
     for (const b of this.birds) {
       b.x += b.dir * b.speed * dtMs;
       b.wingPhase += dtMs * 0.012;
       if (b.dir > 0 && b.x > WORLD_WIDTH + 60) b.x = -60;
       if (b.dir < 0 && b.x < -60) b.x = WORLD_WIDTH + 60;
+    }
+  }
+
+  public updateEngines(dtMs: number, active: boolean): void {
+    if (!active) return;
+    this.exhaustTimerMs += dtMs;
+    const emitExhaust = this.exhaustTimerMs >= 45;
+    if (emitExhaust) this.exhaustTimerMs = 0;
+
+    for (const eng of this.engines) {
+      if (eng.side !== 'player') continue;
+      const angle = eng.body.angle;
+      const fx = Math.cos(angle) * ENGINE_CONFIG.thrust;
+      const fy = Math.sin(angle) * ENGINE_CONFIG.thrust;
+      Matter.Body.applyForce(eng.body, eng.body.position, { x: fx, y: fy });
+
+      if (emitExhaust) {
+        const backX = eng.body.position.x - Math.cos(angle) * 16;
+        const backY = eng.body.position.y - Math.sin(angle) * 16;
+        this.onSpawnParticles([
+          {
+            x: backX + (Math.random() - 0.5) * 4,
+            y: backY + (Math.random() - 0.5) * 4,
+            vx: -Math.cos(angle) * (3.5 + Math.random() * 2),
+            vy: -Math.sin(angle) * (3.5 + Math.random() * 2),
+            radius: 3 + Math.random() * 3,
+            color: Math.random() < 0.5 ? '#fde047' : '#f97316',
+            alpha: 0.95,
+            lifeMs: 220,
+            maxLifeMs: 220,
+            gravity: -0.02,
+          },
+        ]);
+      }
     }
   }
 
@@ -435,7 +505,6 @@ export class Arena {
     let bestDist = 22;
     let snapped = false;
 
-    // 1. Snap to existing stick endpoints on the same side
     for (const b of this.blocks) {
       if (b.side !== side) continue;
       const ends = this.getStickEndpoints(b);
@@ -450,7 +519,6 @@ export class Arena {
       }
     }
 
-    // 2. Snap to ground surface if close
     if (!snapped) {
       const gy = this.getTerrainHeight(clampedX);
       if (Math.abs(clampedY - gy) < 22) {
@@ -513,7 +581,6 @@ export class Arena {
       return false;
     }
 
-    // Check overlap with fighters at a few sample points along the stick
     for (const t of [0.15, 0.5, 0.85]) {
       const sx = g.x1 + (g.x2 - g.x1) * t;
       const sy = g.y1 + (g.y2 - g.y1) * t;
@@ -549,9 +616,10 @@ export class Arena {
     const body = Matter.Bodies.rectangle(g.cx, g.cy, g.length, cfg.thickness, {
       angle: g.angle,
       density: cfg.density,
-      friction: 0.9,
-      frictionStatic: 1.0,
-      restitution: 0.05,
+      friction: 1.0,
+      frictionStatic: 2.0,
+      frictionAir: 0.025,
+      restitution: 0.03,
       label: 'block',
     });
 
@@ -569,9 +637,11 @@ export class Arena {
     body.plugin = { block };
     this.blocks.push(block);
     Matter.World.add(this.world, body);
+    if (side === 'player') {
+      this.prepHistory.push({ kind: 'stick', id: block.id });
+    }
 
-    // 1. Ground nailing: pin any endpoint or midpoint near ground with two offset anchors
-    //    so angled sticks hold weight solidly!
+    // 1. Ground nailing
     const anchors = [
       { x: g.x1, y: g.y1, local: { x: -Math.cos(g.angle) * (g.length * 0.45), y: -Math.sin(g.angle) * (g.length * 0.45) } },
       { x: g.x2, y: g.y2, local: { x: Math.cos(g.angle) * (g.length * 0.45), y: Math.sin(g.angle) * (g.length * 0.45) } },
@@ -585,16 +655,16 @@ export class Arena {
           pointA: a.local,
           pointB: { x: a.x, y: a.y },
           length: 0,
-          stiffness: 0.95,
-          damping: 0.35,
+          stiffness: 0.98,
+          damping: 0.45,
         });
         const pinB = Matter.Constraint.create({
           bodyA: body,
-          pointA: { x: a.local.x * 0.82, y: a.local.y * 0.82 },
-          pointB: { x: g.cx + a.local.x * 0.82, y: g.cy + a.local.y * 0.82 },
+          pointA: { x: a.local.x * 0.8, y: a.local.y * 0.8 },
+          pointB: { x: g.cx + a.local.x * 0.8, y: g.cy + a.local.y * 0.8 },
           length: 0,
-          stiffness: 0.92,
-          damping: 0.35,
+          stiffness: 0.96,
+          damping: 0.45,
         });
         Matter.World.add(this.world, [pinA, pinB]);
         this.nails.push(
@@ -604,10 +674,10 @@ export class Arena {
       }
     }
 
-    // 2. Stick-to-stick nailing at nearby endpoints/joints
+    // 2. Rigid 2-point stick-to-stick nailing (eliminates wobbling!)
     const newEnds = [
-      { x: g.x1, y: g.y1, local: { x: -Math.cos(g.angle) * (g.length * 0.48), y: -Math.sin(g.angle) * (g.length * 0.48) } },
-      { x: g.x2, y: g.y2, local: { x: Math.cos(g.angle) * (g.length * 0.48), y: Math.sin(g.angle) * (g.length * 0.48) } },
+      { x: g.x1, y: g.y1, local: { x: -Math.cos(g.angle) * (g.length * 0.46), y: -Math.sin(g.angle) * (g.length * 0.46) } },
+      { x: g.x2, y: g.y2, local: { x: Math.cos(g.angle) * (g.length * 0.46), y: Math.sin(g.angle) * (g.length * 0.46) } },
     ];
 
     for (const other of this.blocks) {
@@ -615,7 +685,7 @@ export class Arena {
       const oEnds = this.getStickEndpoints(other);
       const oCos = Math.cos(other.body.angle);
       const oSin = Math.sin(other.body.angle);
-      const oHalf = other.width * 0.48;
+      const oHalf = other.width * 0.46;
       const otherAnchors = [
         { x: oEnds.a.x, y: oEnds.a.y, local: { x: -oCos * oHalf, y: -oSin * oHalf } },
         { x: oEnds.b.x, y: oEnds.b.y, local: { x: oCos * oHalf, y: oSin * oHalf } },
@@ -627,17 +697,34 @@ export class Arena {
         if (nailedToOther) break;
         for (const oa of otherAnchors) {
           if (Math.hypot(na.x - oa.x, na.y - oa.y) < 26) {
-            const c = Matter.Constraint.create({
+            const c1 = Matter.Constraint.create({
               bodyA: body,
               pointA: na.local,
               bodyB: other.body,
               pointB: oa.local,
               length: 0,
-              stiffness: 0.92,
-              damping: 0.3,
+              stiffness: 0.98,
+              damping: 0.45,
             });
-            Matter.World.add(this.world, c);
-            this.nails.push({ constraint: c, blockAId: block.id, blockBId: other.id });
+            // Second offset pin 10px inward to lock relative rotation rigidly
+            const offA = { x: na.local.x * 0.78, y: na.local.y * 0.78 };
+            const wxOff = g.cx + offA.x;
+            const wyOff = g.cy + offA.y;
+            const offB = { x: wxOff - other.body.position.x, y: wyOff - other.body.position.y };
+            const c2 = Matter.Constraint.create({
+              bodyA: body,
+              pointA: offA,
+              bodyB: other.body,
+              pointB: offB,
+              length: 0,
+              stiffness: 0.96,
+              damping: 0.45,
+            });
+            Matter.World.add(this.world, [c1, c2]);
+            this.nails.push(
+              { constraint: c1, blockAId: block.id, blockBId: other.id },
+              { constraint: c2, blockAId: block.id, blockBId: other.id }
+            );
             nailedToOther = true;
             break;
           }
@@ -648,12 +735,223 @@ export class Arena {
     return block;
   }
 
+  private findNearestStick(x: number, y: number, side: Side, maxDist = 44): CoverBlock | null {
+    let best: CoverBlock | null = null;
+    let bestD = maxDist;
+    for (const b of this.blocks) {
+      if (b.side !== side) continue;
+      const d = Math.hypot(b.body.position.x - x, b.body.position.y - y);
+      const ends = this.getStickEndpoints(b);
+      const dA = Math.hypot(ends.a.x - x, ends.a.y - y);
+      const dB = Math.hypot(ends.b.x - x, ends.b.y - y);
+      const minD = Math.min(d, dA, dB);
+      if (minD < bestD) {
+        bestD = minD;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  public placeWheel(side: Side, x: number, y: number, fighterBodies: Matter.Body[]): WheelPart | null {
+    const zone = side === 'player' ? PLAYER_ZONE : AI_ZONE;
+    if (x < zone.minX || x > zone.maxX) return null;
+    const gy = this.getTerrainHeight(x);
+    const placeY = Math.min(y, gy - WHEEL_CONFIG.radius - 1);
+    if (placeY < 130) return null;
+
+    const testBounds: Matter.Bounds = {
+      min: { x: x - WHEEL_CONFIG.radius, y: placeY - WHEEL_CONFIG.radius },
+      max: { x: x + WHEEL_CONFIG.radius, y: placeY + WHEEL_CONFIG.radius },
+    };
+    for (const fb of fighterBodies) {
+      if (Matter.Bounds.overlaps(testBounds, fb.bounds)) return null;
+    }
+
+    const body = Matter.Bodies.circle(x, placeY, WHEEL_CONFIG.radius, {
+      density: WHEEL_CONFIG.density,
+      friction: 1.0,
+      frictionStatic: 2.0,
+      restitution: 0.15,
+      collisionFilter: { group: -3 },
+      label: 'wheel',
+    });
+
+    const host = this.findNearestStick(x, placeY, side, 48);
+    let constraint: Matter.Constraint | null = null;
+    if (host) {
+      constraint = Matter.Constraint.create({
+        bodyA: body,
+        pointA: { x: 0, y: 0 },
+        bodyB: host.body,
+        pointB: { x: x - host.body.position.x, y: placeY - host.body.position.y },
+        length: 0,
+        stiffness: 0.95,
+        damping: 0.35,
+      });
+      Matter.World.add(this.world, constraint);
+    }
+
+    const wheel: WheelPart = {
+      id: this.nextBlockId++,
+      body,
+      side,
+      hp: WHEEL_CONFIG.hp,
+      maxHp: WHEEL_CONFIG.hp,
+      radius: WHEEL_CONFIG.radius,
+      attachedBlockId: host ? host.id : null,
+      constraint,
+    };
+
+    this.wheels.push(wheel);
+    Matter.World.add(this.world, body);
+    if (side === 'player') {
+      this.prepHistory.push({ kind: 'wheel', id: wheel.id });
+    }
+    return wheel;
+  }
+
+  public placeEngine(
+    side: Side,
+    x: number,
+    y: number,
+    angleDeg: number,
+    fighterBodies: Matter.Body[]
+  ): EnginePart | null {
+    const zone = side === 'player' ? PLAYER_ZONE : AI_ZONE;
+    if (x < zone.minX || x > zone.maxX) return null;
+    const gy = this.getTerrainHeight(x);
+    const placeY = Math.min(y, gy - 12);
+    if (placeY < 130) return null;
+
+    const testBounds: Matter.Bounds = {
+      min: { x: x - 14, y: placeY - 10 },
+      max: { x: x + 14, y: placeY + 10 },
+    };
+    for (const fb of fighterBodies) {
+      if (Matter.Bounds.overlaps(testBounds, fb.bounds)) return null;
+    }
+
+    const rad = (angleDeg * Math.PI) / 180;
+    const body = Matter.Bodies.rectangle(x, placeY, ENGINE_CONFIG.width, ENGINE_CONFIG.height, {
+      angle: rad,
+      density: ENGINE_CONFIG.density,
+      friction: 0.9,
+      collisionFilter: { group: -3 },
+      label: 'engine',
+    });
+
+    const host = this.findNearestStick(x, placeY, side, 48);
+    const constraints: Matter.Constraint[] = [];
+    if (host) {
+      const c1 = Matter.Constraint.create({
+        bodyA: body,
+        pointA: { x: -6, y: 0 },
+        bodyB: host.body,
+        pointB: { x: x - 6 - host.body.position.x, y: placeY - host.body.position.y },
+        length: 0,
+        stiffness: 0.96,
+        damping: 0.4,
+      });
+      const c2 = Matter.Constraint.create({
+        bodyA: body,
+        pointA: { x: 6, y: 0 },
+        bodyB: host.body,
+        pointB: { x: x + 6 - host.body.position.x, y: placeY - host.body.position.y },
+        length: 0,
+        stiffness: 0.96,
+        damping: 0.4,
+      });
+      constraints.push(c1, c2);
+      Matter.World.add(this.world, constraints);
+    }
+
+    const eng: EnginePart = {
+      id: this.nextBlockId++,
+      body,
+      side,
+      hp: ENGINE_CONFIG.hp,
+      maxHp: ENGINE_CONFIG.hp,
+      angleOffset: rad,
+      attachedBlockId: host ? host.id : null,
+      constraints,
+    };
+
+    this.engines.push(eng);
+    Matter.World.add(this.world, body);
+    if (side === 'player') {
+      this.prepHistory.push({ kind: 'engine', id: eng.id });
+    }
+    return eng;
+  }
+
+  public get canUndoPrep(): boolean {
+    return this.prepHistory.length > 0;
+  }
+
+  public get prepCount(): number {
+    return this.prepHistory.length;
+  }
+
+  public get hasPlayerEngines(): boolean {
+    return this.engines.some((e) => e.side === 'player');
+  }
+
+  public undoLastPrepPart(): void {
+    const last = this.prepHistory.pop();
+    if (!last) return;
+    if (last.kind === 'stick') {
+      const b = this.blocks.find((x) => x.id === last.id);
+      if (b) this.removeBlock(b);
+    } else if (last.kind === 'wheel') {
+      const idx = this.wheels.findIndex((x) => x.id === last.id);
+      if (idx !== -1) this.removeWheel(this.wheels[idx]);
+    } else if (last.kind === 'engine') {
+      const idx = this.engines.findIndex((x) => x.id === last.id);
+      if (idx !== -1) this.removeEngine(this.engines[idx]);
+    }
+  }
+
+  public clearAllPrepParts(): void {
+    while (this.prepHistory.length > 0) {
+      this.undoLastPrepPart();
+    }
+  }
+
+  private removeWheel(w: WheelPart): void {
+    if (w.constraint) Matter.World.remove(this.world, w.constraint);
+    Matter.World.remove(this.world, w.body);
+    const idx = this.wheels.indexOf(w);
+    if (idx !== -1) this.wheels.splice(idx, 1);
+  }
+
+  private removeEngine(e: EnginePart): void {
+    for (const c of e.constraints) Matter.World.remove(this.world, c);
+    Matter.World.remove(this.world, e.body);
+    const idx = this.engines.indexOf(e);
+    if (idx !== -1) this.engines.splice(idx, 1);
+  }
+
   public removeBlock(block: CoverBlock): void {
     for (let i = this.nails.length - 1; i >= 0; i--) {
       const n = this.nails[i];
       if (n.blockAId === block.id || n.blockBId === block.id) {
         Matter.World.remove(this.world, n.constraint);
         this.nails.splice(i, 1);
+      }
+    }
+    for (const w of this.wheels) {
+      if (w.attachedBlockId === block.id && w.constraint) {
+        Matter.World.remove(this.world, w.constraint);
+        w.constraint = null;
+        w.attachedBlockId = null;
+      }
+    }
+    for (const e of this.engines) {
+      if (e.attachedBlockId === block.id && e.constraints.length > 0) {
+        for (const c of e.constraints) Matter.World.remove(this.world, c);
+        e.constraints = [];
+        e.attachedBlockId = null;
       }
     }
 
@@ -697,13 +995,11 @@ export class Arena {
     const rightY = this.getTerrainHeight(rightWallX);
     const roofY = Math.min(leftY, rightY) - 105;
 
-    // Build a nailed wooden room/bunker around the AI fighter
     this.placeStick('ai', leftWallX, leftY - 2, leftWallX, roofY, []);
     this.placeStick('ai', rightWallX, rightY - 2, rightWallX, roofY, []);
     this.placeStick('ai', leftWallX - 10, roofY, leftWallX + 80, roofY, []);
     this.placeStick('ai', leftWallX + 70, roofY, rightWallX + 10, roofY, []);
 
-    // Front angled shield brace
     const braceX = leftWallX - 58;
     const braceY = this.getTerrainHeight(braceX);
     this.placeStick('ai', braceX, braceY - 2, leftWallX, leftY - 75, []);
@@ -712,7 +1008,7 @@ export class Arena {
   public render(ctx: CanvasRenderingContext2D, isVisible: (x: number, y: number) => boolean): void {
     // Ambient birds
     ctx.save();
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = this.map.birdColor;
     ctx.lineWidth = 2;
     for (const b of this.birds) {
       const wingY = Math.sin(b.wingPhase) * 5;
@@ -724,30 +1020,14 @@ export class Arena {
     }
     ctx.restore();
 
-    // Local water lakes
-    ctx.save();
-    for (const lake of this.lakes) {
-      ctx.fillStyle = 'rgba(14, 165, 233, 0.52)';
-      ctx.fillRect(lake.minX, lake.surfaceY, lake.maxX - lake.minX, 170);
-
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      for (let x = lake.minX; x <= lake.maxX; x += 14) {
-        const waveY = lake.surfaceY + Math.sin(x * 0.04 + this.waterTime) * 2;
-        if (x === lake.minX) ctx.moveTo(x, waveY);
-        else ctx.lineTo(x, waveY);
-      }
-      ctx.stroke();
-    }
-    ctx.restore();
+    // Fluid water columns (renders dynamically wherever waterDepth > 2)
+    this.renderFluidWater(ctx);
 
     // Curvy landscape polygon
     if (this.terrainPoints.length > 1) {
-      const grad = ctx.createLinearGradient(0, 600, 0, WORLD_HEIGHT + 120);
-      grad.addColorStop(0, '#364d36');
-      grad.addColorStop(0.35, '#2a382b');
-      grad.addColorStop(1, '#1a231c');
+      const grad = ctx.createLinearGradient(0, 580, 0, WORLD_HEIGHT + 120);
+      grad.addColorStop(0, this.map.terrainTopColor);
+      grad.addColorStop(1, this.map.terrainBottomColor);
 
       ctx.save();
       ctx.fillStyle = grad;
@@ -760,7 +1040,7 @@ export class Arena {
       ctx.closePath();
       ctx.fill();
 
-      ctx.strokeStyle = '#5a824e';
+      ctx.strokeStyle = this.map.grassColor;
       ctx.lineWidth = 10;
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -787,6 +1067,13 @@ export class Arena {
         ctx.lineTo(t.x + 18, t.y - t.height * 0.35);
         ctx.closePath();
         ctx.fill();
+      } else if (t.style === 'palm') {
+        ctx.fillStyle = '#65a30d';
+        for (let a = -2; a <= 2; a++) {
+          ctx.beginPath();
+          ctx.ellipse(t.x + a * 9, t.y - t.height * 0.55 + Math.abs(a) * 4, 14, 5, a * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else {
         ctx.fillStyle = '#16a34a';
         ctx.beginPath();
@@ -797,7 +1084,52 @@ export class Arena {
     }
   }
 
-  public renderBlocks(ctx: CanvasRenderingContext2D): void {
+  private renderFluidWater(ctx: CanvasRenderingContext2D): void {
+    const n = this.terrainPoints.length;
+    let i = 0;
+    while (i < n) {
+      if (this.waterDepth[i] < 2) {
+        i++;
+        continue;
+      }
+      const start = Math.max(0, i - 1);
+      while (i < n && this.waterDepth[i] >= 2) {
+        i++;
+      }
+      const end = Math.min(n - 1, i);
+
+      ctx.save();
+      ctx.fillStyle = this.map.waterFill;
+      ctx.beginPath();
+      for (let k = start; k <= end; k++) {
+        const pt = this.terrainPoints[k];
+        const surfY = pt.y - this.waterDepth[k] + Math.sin(pt.x * 0.04 + this.waterTime) * 1.8;
+        if (k === start) ctx.moveTo(pt.x, surfY);
+        else ctx.lineTo(pt.x, surfY);
+      }
+      for (let k = end; k >= start; k--) {
+        ctx.lineTo(this.terrainPoints[k].x, this.terrainPoints[k].y + 4);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Surface highlight
+      ctx.strokeStyle = this.map.waterSurface;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let k = start; k <= end; k++) {
+        const pt = this.terrainPoints[k];
+        const surfY = pt.y - this.waterDepth[k] + Math.sin(pt.x * 0.04 + this.waterTime) * 1.8;
+        if (k === start) ctx.moveTo(pt.x, surfY);
+        else ctx.lineTo(pt.x, surfY);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  public renderBlocks(ctx: CanvasRenderingContext2D, enginesActive = false): void {
+    // Sticks
     for (const b of this.blocks) {
       const cfg = BLOCKS[b.type];
       const hpRatio = Math.max(0, b.hp / b.maxHp);
@@ -814,7 +1146,6 @@ export class Arena {
       ctx.fill();
       ctx.stroke();
 
-      // Wood grain line
       ctx.strokeStyle = 'rgba(107, 66, 38, 0.45)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -831,11 +1162,64 @@ export class Arena {
         ctx.lineTo(b.width * 0.15, b.height * 0.4);
         ctx.stroke();
       }
-
       ctx.restore();
     }
 
-    // Metallic nail heads at joints
+    // Wheels
+    for (const w of this.wheels) {
+      ctx.save();
+      ctx.translate(w.body.position.x, w.body.position.y);
+      ctx.rotate(w.body.angle);
+
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, w.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Spokes
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2;
+      for (let s = 0; s < 4; s++) {
+        const a = (s * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(-Math.cos(a) * (w.radius - 4), -Math.sin(a) * (w.radius - 4));
+        ctx.lineTo(Math.cos(a) * (w.radius - 4), Math.sin(a) * (w.radius - 4));
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(0, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Reactive Engines
+    for (const e of this.engines) {
+      ctx.save();
+      ctx.translate(e.body.position.x, e.body.position.y);
+      ctx.rotate(e.body.angle);
+
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(-ENGINE_CONFIG.width / 2, -ENGINE_CONFIG.height / 2, ENGINE_CONFIG.width, ENGINE_CONFIG.height, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Nozzle tip
+      ctx.fillStyle = enginesActive ? '#f97316' : '#dc2626';
+      ctx.fillRect(-ENGINE_CONFIG.width / 2 - 4, -5, 5, 10);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(4, -3, 6, 6);
+      ctx.restore();
+    }
+
+    // Metallic nail heads
     ctx.save();
     ctx.fillStyle = '#e2e8f0';
     ctx.strokeStyle = '#334155';

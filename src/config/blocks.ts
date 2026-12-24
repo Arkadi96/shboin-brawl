@@ -31,3 +31,17 @@ export const BLOCKS: Record<BlockType, StickConfig> = {
 };
 
 export const BLOCK_ORDER: BlockType[] = ['wood'];
+
+export const WHEEL_CONFIG = {
+  radius: 18,
+  hp: 60,
+  density: 0.003,
+} as const;
+
+export const ENGINE_CONFIG = {
+  width: 26,
+  height: 14,
+  hp: 50,
+  thrust: 0.018,
+  density: 0.0025,
+} as const;
