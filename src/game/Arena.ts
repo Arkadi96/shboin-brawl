@@ -1,6 +1,15 @@
 import Matter from 'matter-js';
 import { BLOCKS, ENGINE_CONFIG, WHEEL_CONFIG } from '../config/blocks';
-import { AI_ZONE, GROUND_Y, PLAYER_ZONE, WORLD_HEIGHT, WORLD_WIDTH } from '../config/constants';
+import {
+  AI_ZONE,
+  GROUND_Y,
+  MAX_PREP_ENGINES,
+  MAX_PREP_STICKS,
+  MAX_PREP_WHEELS,
+  PLAYER_ZONE,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from '../config/constants';
 import type { MapDefinition } from '../config/maps';
 import type { BlockType, Particle, Side } from './types';
 
@@ -606,6 +615,9 @@ export class Arena {
     y2: number,
     fighterBodies: Matter.Body[]
   ): CoverBlock | null {
+    if (side === 'player' && this.playerStickCount >= MAX_PREP_STICKS) {
+      return null;
+    }
     if (!this.canPlaceStick(side, x1, y1, x2, y2, fighterBodies)) {
       return null;
     }
@@ -620,6 +632,7 @@ export class Arena {
       frictionStatic: 2.0,
       frictionAir: 0.025,
       restitution: 0.03,
+      collisionFilter: { group: side === 'player' ? -3 : -4 },
       label: 'block',
     });
 
@@ -754,6 +767,7 @@ export class Arena {
   }
 
   public placeWheel(side: Side, x: number, y: number, fighterBodies: Matter.Body[]): WheelPart | null {
+    if (side === 'player' && this.playerWheelCount >= MAX_PREP_WHEELS) return null;
     const zone = side === 'player' ? PLAYER_ZONE : AI_ZONE;
     if (x < zone.minX || x > zone.maxX) return null;
     const gy = this.getTerrainHeight(x);
@@ -772,8 +786,9 @@ export class Arena {
       density: WHEEL_CONFIG.density,
       friction: 1.0,
       frictionStatic: 2.0,
-      restitution: 0.15,
-      collisionFilter: { group: -3 },
+      frictionAir: 0.04,
+      restitution: 0.05,
+      collisionFilter: { group: side === 'player' ? -3 : -4 },
       label: 'wheel',
     });
 
@@ -786,8 +801,8 @@ export class Arena {
         bodyB: host.body,
         pointB: { x: x - host.body.position.x, y: placeY - host.body.position.y },
         length: 0,
-        stiffness: 0.95,
-        damping: 0.35,
+        stiffness: 0.85,
+        damping: 0.5,
       });
       Matter.World.add(this.world, constraint);
     }
@@ -818,6 +833,7 @@ export class Arena {
     angleDeg: number,
     fighterBodies: Matter.Body[]
   ): EnginePart | null {
+    if (side === 'player' && this.playerEngineCount >= MAX_PREP_ENGINES) return null;
     const zone = side === 'player' ? PLAYER_ZONE : AI_ZONE;
     if (x < zone.minX || x > zone.maxX) return null;
     const gy = this.getTerrainHeight(x);
@@ -837,7 +853,7 @@ export class Arena {
       angle: rad,
       density: ENGINE_CONFIG.density,
       friction: 0.9,
-      collisionFilter: { group: -3 },
+      collisionFilter: { group: side === 'player' ? -3 : -4 },
       label: 'engine',
     });
 
@@ -891,6 +907,18 @@ export class Arena {
 
   public get prepCount(): number {
     return this.prepHistory.length;
+  }
+
+  public get playerStickCount(): number {
+    return this.blocks.filter((b) => b.side === 'player').length;
+  }
+
+  public get playerWheelCount(): number {
+    return this.wheels.filter((w) => w.side === 'player').length;
+  }
+
+  public get playerEngineCount(): number {
+    return this.engines.filter((e) => e.side === 'player').length;
   }
 
   public get hasPlayerEngines(): boolean {

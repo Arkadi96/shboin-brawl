@@ -62,6 +62,8 @@ export interface GameHudState {
   prepTool: PrepBuildTool;
   stickAngleDeg: number;
   prepStickCount: number;
+  prepWheelCount: number;
+  prepEngineCount: number;
   hasEngines: boolean;
   enginesActive: boolean;
   mapName: string;

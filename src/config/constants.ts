@@ -18,6 +18,10 @@ export const PREP_DURATION_SEC = 45;
 export const PREP_BUDGET = 150;
 export const TURN_BUDGET_BONUS = 25;
 
+export const MAX_PREP_STICKS = 10;
+export const MAX_PREP_WHEELS = 4;
+export const MAX_PREP_ENGINES = 3;
+
 export const DEFAULT_TURN_DURATION_SEC = 20;
 export const FIGHTER_MAX_HP = 100;
 

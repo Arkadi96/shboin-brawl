@@ -1,3 +1,4 @@
+import { MAX_PREP_ENGINES, MAX_PREP_STICKS, MAX_PREP_WHEELS } from '../config/constants';
 import { WEAPON_ORDER, WEAPONS } from '../config/weapons';
 import type { GameEngine } from '../game/GameEngine';
 import type { GameHudState, PrepBuildTool } from '../game/types';
@@ -40,6 +41,8 @@ export class HUD {
       state.prepTool,
       state.stickAngleDeg,
       state.prepStickCount,
+      state.prepWheelCount,
+      state.prepEngineCount,
       state.hasEngines ? '1' : '0',
       state.enginesActive ? '1' : '0',
       state.selectedWeapon ?? '',
@@ -161,15 +164,17 @@ export class HUD {
     if (state.phase === 'PREP') {
       const toolsGroup = document.createElement('div');
       toolsGroup.className = 'btn-group';
-      const tools: Array<{ id: PrepBuildTool; label: string }> = [
-        { id: 'wood', label: '🪵 Wood' },
-        { id: 'wheel', label: '⚙️ Wheel' },
-        { id: 'engine', label: '🚀 Engine' },
+      const tools: Array<{ id: PrepBuildTool; label: string; count: number; max: number }> = [
+        { id: 'wood', label: '🪵 Wood', count: state.prepStickCount, max: MAX_PREP_STICKS },
+        { id: 'wheel', label: '⚙️ Wheel', count: state.prepWheelCount, max: MAX_PREP_WHEELS },
+        { id: 'engine', label: '🚀 Engine', count: state.prepEngineCount, max: MAX_PREP_ENGINES },
       ];
       for (const t of tools) {
         const btn = document.createElement('button');
+        const full = t.count >= t.max;
         btn.className = `btn compact ${state.prepTool === t.id ? 'active' : ''}`;
-        btn.textContent = t.label;
+        btn.disabled = full;
+        btn.innerHTML = `${t.label} <span class="badge">${t.count}/${t.max}</span>`;
         btn.addEventListener('click', () => this.engine.setPrepTool(t.id));
         toolsGroup.appendChild(btn);
       }
