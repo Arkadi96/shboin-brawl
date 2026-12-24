@@ -28,7 +28,7 @@ export class Camera {
 
   public follow(worldX: number, worldY: number, zoom = 0.95, speed = 0.0085): void {
     this.targetX = Math.max(200, Math.min(WORLD_WIDTH - 200, worldX));
-    this.targetY = Math.max(180, Math.min(GROUND_Y - 80, worldY));
+    this.targetY = Math.max(180, Math.min(GROUND_Y - 35, worldY));
     this.targetZoom = zoom;
     this.panSpeed = speed;
   }
@@ -45,7 +45,7 @@ export class Camera {
     const minX = Math.max(180, visWidth * 0.5 - 60);
     const maxX = Math.min(WORLD_WIDTH - 180, WORLD_WIDTH - visWidth * 0.5 + 60);
     this.targetX = Math.max(minX, Math.min(maxX, fighterX + forward));
-    this.targetY = Math.max(240, Math.min(GROUND_Y - 125, fighterY - 25));
+    this.targetY = Math.max(240, Math.min(GROUND_Y - 45, fighterY + 10));
     this.targetZoom = baseZoom;
     this.panSpeed = smoothTurnPan ? 0.0045 : 0.009;
   }
@@ -70,7 +70,7 @@ export class Camera {
     const minX = Math.max(180, visWidth * 0.5 - 80);
     const maxX = Math.min(WORLD_WIDTH - 180, WORLD_WIDTH - visWidth * 0.5 + 80);
     this.targetX = Math.max(minX, Math.min(maxX, fighterX + forwardOffset));
-    this.targetY = Math.max(200, Math.min(GROUND_Y - 115, fighterY - 40 - 95 * p));
+    this.targetY = Math.max(200, Math.min(GROUND_Y - 45, fighterY - 20 - 85 * p));
     this.targetZoom = zoom;
     this.panSpeed = 0.012;
   }
@@ -78,7 +78,7 @@ export class Camera {
   public panToWorldX(worldX: number, immediate = false): void {
     const clampedX = Math.max(240, Math.min(WORLD_WIDTH - 240, worldX));
     this.targetX = clampedX;
-    this.targetY = GROUND_Y - 150;
+    this.targetY = GROUND_Y - 70;
     this.targetZoom = Math.min(1.05, Math.max(0.65, this.viewWidth / 1150));
     this.panSpeed = 0.014;
     if (immediate) {
@@ -144,6 +144,13 @@ export class Camera {
     return {
       x: (screenX - this.viewWidth / 2) / this.zoom + this.x,
       y: (screenY - this.viewHeight / 2) / this.zoom + this.y,
+    };
+  }
+
+  public worldToScreen(worldX: number, worldY: number): { x: number; y: number } {
+    return {
+      x: (worldX - this.x) * this.zoom + this.viewWidth / 2,
+      y: (worldY - this.y) * this.zoom + this.viewHeight / 2,
     };
   }
 }

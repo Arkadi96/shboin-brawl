@@ -1,12 +1,34 @@
-export type BotPartType = 'frame' | 'wheel' | 'engine' | 'saw' | 'gas' | 'bomb';
+export type BotPartType =
+  | 'frame'
+  | 'wheel'
+  | 'tank_tread'
+  | 'engine'
+  | 'saw'
+  | 'drill'
+  | 'chainsaw'
+  | 'gas'
+  | 'bomb';
 
-export const BOT_PART_ORDER: BotPartType[] = ['frame', 'wheel', 'engine', 'saw', 'gas', 'bomb'];
+export const BOT_PART_ORDER: BotPartType[] = [
+  'frame',
+  'wheel',
+  'tank_tread',
+  'engine',
+  'saw',
+  'drill',
+  'chainsaw',
+  'gas',
+  'bomb',
+];
 
 export const PART_LIMITS: Record<BotPartType, number> = {
   frame: 8,
   wheel: 4,
+  tank_tread: 2,
   engine: 3,
   saw: 2,
+  drill: 2,
+  chainsaw: 2,
   gas: 1,
   bomb: 1,
 };
@@ -58,6 +80,19 @@ export const PART_CATALOG: Record<BotPartType, PartDefinition> = {
       { tier: 5, name: 'Cyberpunk Neon', reqLevel: 6, cost: 380, hp: 165, damage: 12, power: 2.0, color: '#0f172a', accent: '#06b6d4' },
     ],
   },
+  tank_tread: {
+    type: 'tank_tread',
+    label: 'Tank Treads',
+    icon: '⛓️',
+    description: 'Armored chain tracks with heavy grip & climbing power.',
+    tiers: [
+      { tier: 1, name: 'Scrap Tracks', reqLevel: 1, cost: 90, hp: 70, damage: 0, power: 1.15, color: '#334155', accent: '#94a3b8' },
+      { tier: 2, name: 'Steel Treads', reqLevel: 2, cost: 160, hp: 100, damage: 3, power: 1.4, color: '#475569', accent: '#e2e8f0' },
+      { tier: 3, name: 'Spiked Chains', reqLevel: 3, cost: 250, hp: 135, damage: 6, power: 1.65, color: '#27272a', accent: '#f59e0b' },
+      { tier: 4, name: 'Armored Crawler', reqLevel: 5, cost: 370, hp: 180, damage: 10, power: 1.95, color: '#1e293b', accent: '#dc2626' },
+      { tier: 5, name: 'Cyber Tank Treads', reqLevel: 7, cost: 520, hp: 240, damage: 15, power: 2.3, color: '#0f172a', accent: '#06b6d4' },
+    ],
+  },
   engine: {
     type: 'engine',
     label: 'Engine',
@@ -82,6 +117,32 @@ export const PART_CATALOG: Record<BotPartType, PartDefinition> = {
       { tier: 3, name: 'Buzz Shredder', reqLevel: 3, cost: 270, hp: 75, damage: 21, power: 1, color: '#f59e0b', accent: '#fef08a' },
       { tier: 4, name: 'Sawtooth Grinder', reqLevel: 5, cost: 390, hp: 100, damage: 28, power: 1, color: '#dc2626', accent: '#fca5a5' },
       { tier: 5, name: 'Laser Star-Blade', reqLevel: 7, cost: 540, hp: 130, damage: 38, power: 1, color: '#06b6d4', accent: '#a5f3fc' },
+    ],
+  },
+  drill: {
+    type: 'drill',
+    label: 'Drill',
+    icon: '🔩',
+    description: 'Rotating auger that pierces enemies & carves terrain.',
+    tiers: [
+      { tier: 1, name: 'Hand Auger', reqLevel: 1, cost: 120, hp: 45, damage: 11, power: 1, color: '#64748b', accent: '#cbd5e1' },
+      { tier: 2, name: 'Steel Drill', reqLevel: 2, cost: 195, hp: 65, damage: 16, power: 1, color: '#475569', accent: '#f8fafc' },
+      { tier: 3, name: 'Mining Bore', reqLevel: 4, cost: 290, hp: 90, damage: 22, power: 1, color: '#d97706', accent: '#fde047' },
+      { tier: 4, name: 'Diamond Drill', reqLevel: 6, cost: 420, hp: 120, damage: 30, power: 1, color: '#38bdf8', accent: '#e0f2fe' },
+      { tier: 5, name: 'Plasma Auger', reqLevel: 8, cost: 580, hp: 155, damage: 40, power: 1, color: '#a855f7', accent: '#f0abfc' },
+    ],
+  },
+  chainsaw: {
+    type: 'chainsaw',
+    label: 'Chainsaw',
+    icon: '🪚',
+    description: 'High-speed toothed bar that shreds armor & limbs.',
+    tiers: [
+      { tier: 1, name: 'Rusty Saw', reqLevel: 2, cost: 150, hp: 40, damage: 13, power: 1, color: '#78350f', accent: '#d6d3d1' },
+      { tier: 2, name: 'Logger Chain', reqLevel: 3, cost: 230, hp: 58, damage: 19, power: 1, color: '#dc2626', accent: '#f8fafc' },
+      { tier: 3, name: 'Ripper Blade', reqLevel: 4, cost: 330, hp: 80, damage: 26, power: 1, color: '#ea580c', accent: '#fef08a' },
+      { tier: 4, name: 'Doom Chainsaw', reqLevel: 6, cost: 460, hp: 110, damage: 35, power: 1, color: '#991b1b', accent: '#fca5a5' },
+      { tier: 5, name: 'Plasma Chainsaw', reqLevel: 8, cost: 620, hp: 145, damage: 46, power: 1, color: '#06b6d4', accent: '#67e8f9' },
     ],
   },
   gas: {
@@ -205,9 +266,9 @@ export function calculateBotStats(
     const spec = getPartTierSpec(p.type, tier);
     hp += spec.hp;
     damage += spec.damage;
-    if (p.type === 'wheel') {
+    if (p.type === 'wheel' || p.type === 'tank_tread') {
       wheelCount += 1;
-      speed += spec.power * 22;
+      speed += spec.power * (p.type === 'tank_tread' ? 28 : 22);
     } else if (p.type === 'engine') {
       speed += spec.power * 34;
     }

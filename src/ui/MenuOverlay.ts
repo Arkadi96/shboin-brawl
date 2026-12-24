@@ -20,6 +20,10 @@ export class MenuOverlay {
   private storeTab: SkinCategory = 'hat';
   private collectionTab: SkinCategory = 'hat';
   private pendingMap: MapDefinition = MAPS[0];
+  private matchStatusText = 'Looking for match...';
+  private botSelectSec = 15;
+  private matchTimerId: number | null = null;
+  private selectIntervalId: number | null = null;
 
   constructor(root: HTMLElement, store: ProfileStore, callbacks: MenuCallbacks) {
     this.root = root;
@@ -36,12 +40,55 @@ export class MenuOverlay {
     this.render();
   }
 
+  private clearFlowTimers(): void {
+    if (this.matchTimerId !== null) {
+      window.clearTimeout(this.matchTimerId);
+      this.matchTimerId = null;
+    }
+    if (this.selectIntervalId !== null) {
+      window.clearInterval(this.selectIntervalId);
+      this.selectIntervalId = null;
+    }
+  }
+
   public show(screen: AppScreen): void {
+    this.clearFlowTimers();
     this.screen = screen;
     this.callbacks.onScreenChange(screen);
-    if (screen === 'BOT_SELECT') {
+
+    if (screen === 'MATCHMAKING') {
       this.pendingMap = MAPS[Math.floor(Math.random() * MAPS.length)];
+      this.matchStatusText = 'Looking for match...';
+      this.render();
+      this.matchTimerId = window.setTimeout(() => {
+        if (this.screen !== 'MATCHMAKING') return;
+        this.matchStatusText = 'Match Found! Preparing battlefield...';
+        this.render();
+        this.matchTimerId = window.setTimeout(() => {
+          if (this.screen === 'MATCHMAKING') {
+            this.show('BOT_SELECT');
+          }
+        }, 900);
+      }, 1000);
+      return;
     }
+
+    if (screen === 'BOT_SELECT') {
+      this.botSelectSec = 15;
+      this.selectIntervalId = window.setInterval(() => {
+        this.botSelectSec -= 1;
+        const badge = this.root.querySelector('[data-el="pick-timer"]');
+        if (badge) badge.textContent = `⏱ ${Math.max(0, this.botSelectSec)}s`;
+        if (this.botSelectSec <= 0) {
+          this.clearFlowTimers();
+          const autoId = this.store.getMostPlayedBotId();
+          this.store.setActiveBot(autoId);
+          this.show('GAME');
+          this.callbacks.onPlay(autoId, this.pendingMap.id);
+        }
+      }, 1000);
+    }
+
     if (screen === 'GARAGE') {
       this.root.style.display = 'flex';
       this.workshop.open();
@@ -68,7 +115,7 @@ export class MenuOverlay {
           <div class="menu-header">
             <div>
               <h1 class="game-logo">SHBOIN BRAWL</h1>
-              <div class="menu-sub">2D Tactical Fort & Bot Arena • v1.1</div>
+              <div class="menu-sub">2D Tactical Fort & Bot Arena • v1.2</div>
             </div>
             <div class="profile-pills">
               <div class="coin-pill">Lv.${profile.level} (${profile.xp}/${nextXp} XP) • 🪙 ${profile.coins}</div>
@@ -86,7 +133,7 @@ export class MenuOverlay {
         </div>
       `;
 
-      this.root.querySelector('[data-action="play"]')?.addEventListener('click', () => this.show('BOT_SELECT'));
+      this.root.querySelector('[data-action="play"]')?.addEventListener('click', () => this.show('MATCHMAKING'));
       this.root.querySelector('[data-action="garage"]')?.addEventListener('click', () => this.show('GARAGE'));
       this.root.querySelector('[data-action="records"]')?.addEventListener('click', () => this.show('RECORDS'));
       this.root.querySelector('[data-action="store"]')?.addEventListener('click', () => this.show('STORE'));
@@ -95,25 +142,39 @@ export class MenuOverlay {
       return;
     }
 
+    if (this.screen === 'MATCHMAKING') {
+      this.root.innerHTML = `
+        <div class="menu-panel" style="text-align:center">
+          <h2 style="margin:0 0 8px;color:#fde047">⚔️ Matchmaking</h2>
+          <p style="margin:0 0 16px;font-size:15px;color:#cbd5e1">${this.matchStatusText}</p>
+          <button class="btn compact" data-action="cancel">Cancel</button>
+        </div>
+      `;
+      this.root.querySelector('[data-action="cancel"]')?.addEventListener('click', () => this.show('MENU'));
+      return;
+    }
+
     if (this.screen === 'BOT_SELECT') {
       const m = this.pendingMap;
       const lakesLabel = m.initialLakes.length === 1 ? '1 Lake' : `${m.initialLakes.length} Lakes`;
+      const mostPlayedId = this.store.getMostPlayedBotId();
       this.root.innerHTML = `
         <div class="menu-panel wide">
           <div class="menu-header">
             <h2>🤖 Choose Your Robot</h2>
             <div class="menu-header-right">
-              <button class="btn compact" data-action="garage">🔧 Edit in Garage</button>
+              <span class="coin-pill" data-el="pick-timer">⏱ ${this.botSelectSec}s</span>
+              <button class="btn compact" data-action="garage">🔧 Garage</button>
               <button class="btn compact" data-action="back">Back</button>
             </div>
           </div>
 
           <div class="map-preview-card" style="background:linear-gradient(135deg, ${m.skyTop}, ${m.skyMid}, ${m.terrainTopColor})">
             <div>
-              <div class="map-preview-label">NEXT BATTLEFIELD</div>
+              <div class="map-preview-label">BATTLEFIELD FOUND</div>
               <div class="map-preview-name">${m.name}</div>
             </div>
-            <div class="map-preview-meta">${lakesLabel} • ${m.treeStyle.toUpperCase()}</div>
+            <div class="map-preview-meta">${lakesLabel} • Auto-picks default on 0s</div>
           </div>
 
           <div class="items-grid">
@@ -125,7 +186,7 @@ export class MenuOverlay {
                   st && st.matches > 0
                     ? `${Math.round((st.wins / st.matches) * 100)}% WR (${st.matches})`
                     : '0 matches';
-                const isActive = bp.id === profile.activeBotId;
+                const isDefault = bp.id === mostPlayedId;
                 const desc =
                   bp.parts.length === 0
                     ? `Empty (Solo Fight) • ${wr}`
@@ -133,7 +194,7 @@ export class MenuOverlay {
                 return `
                   <div class="skin-card">
                     <div class="skin-info">
-                      <div class="skin-name">${bp.name} ${isActive ? '⭐' : ''}</div>
+                      <div class="skin-name">${bp.name} ${isDefault ? '⭐ Default' : ''}</div>
                       <div class="skin-desc">${desc}</div>
                     </div>
                     <button class="btn primary compact" data-fight="${bp.id}">FIGHT!</button>

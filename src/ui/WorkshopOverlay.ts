@@ -326,6 +326,38 @@ export class WorkshopOverlay {
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(x2, y2);
         ctx.stroke();
+      } else if (p.type === 'tank_tread') {
+        ctx.fillStyle = spec.color;
+        ctx.strokeStyle = spec.accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(p.x - 18, p.y - 6, 36, 12, 6);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.type === 'drill') {
+        ctx.fillStyle = spec.color;
+        ctx.strokeStyle = spec.accent;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 10, p.y - 5);
+        ctx.lineTo(p.x + 12, p.y);
+        ctx.lineTo(p.x - 10, p.y + 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.type === 'chainsaw') {
+        ctx.fillStyle = spec.color;
+        ctx.strokeStyle = spec.accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(p.x - 13, p.y - 4, 26, 8, 3);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.type === 'gas') {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(p.x - 6, p.y - 8, 12, 16);
+        ctx.fillStyle = spec.color;
+        ctx.fillRect(p.x - 4, p.y - 5, 8, 10);
       } else {
         ctx.fillStyle = spec.color;
         ctx.strokeStyle = spec.accent;

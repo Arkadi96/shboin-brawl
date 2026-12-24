@@ -1,4 +1,5 @@
 import { WEAPON_ORDER, WEAPONS } from '../config/weapons';
+import type { BotControlKey } from '../game/BotSystem';
 import type { GameEngine } from '../game/GameEngine';
 import type { GameHudState } from '../game/types';
 
@@ -17,6 +18,7 @@ export class HUD {
   private bannerTitle: HTMLElement | null = null;
   private toastEl: HTMLElement | null = null;
   private minimapWrap: HTMLElement | null = null;
+  private botCmdPopup: HTMLElement | null = null;
   private minimapCollapseTimer: number | null = null;
   private minimapScrubbing = false;
 
@@ -32,6 +34,9 @@ export class HUD {
 
   public update(state: GameHudState): void {
     const ammoKey = WEAPON_ORDER.map((w) => state.playerAmmo[w]).join(',');
+    const ctrlKey = state.botControls
+      ? state.botCapabilities.map((k) => `${k}:${state.botControls![k] ? 1 : 0}`).join(',')
+      : '';
     const layoutKey = [
       state.phase,
       state.activeTool,
@@ -39,6 +44,8 @@ export class HUD {
       state.selectedWeapon ?? '',
       state.coins,
       state.playerFloatingInWater ? '1' : '0',
+      state.botCommandOpen ? '1' : '0',
+      ctrlKey,
       ammoKey,
       state.winner ?? '',
     ].join('|');
@@ -86,6 +93,10 @@ export class HUD {
       } else {
         this.toastEl.classList.remove('visible');
       }
+    }
+    if (this.botCmdPopup && state.botCommandPos) {
+      this.botCmdPopup.style.left = `${Math.round(state.botCommandPos.x)}px`;
+      this.botCmdPopup.style.top = `${Math.round(state.botCommandPos.y)}px`;
     }
   }
 
@@ -194,6 +205,45 @@ export class HUD {
     const minimapWrap = this.createMinimapWidget(wasMinimapExpanded);
     bottomRow.append(bottom, minimapWrap);
     this.root.appendChild(bottomRow);
+
+    this.botCmdPopup = null;
+    if (state.botCommandOpen && state.botControls && state.phase === 'PLAYER_TURN') {
+      const popup = document.createElement('div');
+      popup.className = 'bot-cmd-popup';
+      const labels: Record<BotControlKey, string> = {
+        engine: '🚀 Engine',
+        saw: '✴️ Saw',
+        drill: '🔩 Drill',
+        chainsaw: '🪚 Chainsaw',
+        gas: '☠️ Gas',
+        bomb: '💣 Bomb',
+      };
+
+      if (state.botCapabilities.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'hint-text';
+        empty.textContent = 'No active parts';
+        popup.appendChild(empty);
+      } else {
+        for (const key of state.botCapabilities) {
+          const on = state.botControls[key];
+          const btn = document.createElement('button');
+          btn.className = `btn compact ${on ? 'primary' : ''}`;
+          btn.textContent = `${labels[key]}: ${on ? 'ON' : 'OFF'}`;
+          btn.addEventListener('click', () => this.engine.togglePlayerBotControl(key));
+          popup.appendChild(btn);
+        }
+      }
+
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'btn compact';
+      closeBtn.textContent = '✕';
+      closeBtn.addEventListener('click', () => this.engine.closeBotCommand());
+      popup.appendChild(closeBtn);
+
+      this.botCmdPopup = popup;
+      this.root.appendChild(popup);
+    }
 
     if (state.phase === 'GAME_OVER') {
       const overlay = document.createElement('div');

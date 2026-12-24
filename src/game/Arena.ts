@@ -302,14 +302,7 @@ export class Arena {
       }
 
       if (carve > 1) {
-        const prevY = pt.y;
-        const nextY = Math.min(WORLD_HEIGHT - 16, pt.y + carve);
-        const delta = nextY - prevY;
-        pt.y = nextY;
-        // Keep water surface elevation constant when carving under existing water
-        if (this.waterDepth[i] > 0) {
-          this.waterDepth[i] += delta;
-        }
+        pt.y = Math.min(WORLD_HEIGHT - 16, pt.y + carve);
         modified = true;
       }
     }

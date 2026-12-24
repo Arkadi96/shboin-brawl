@@ -80,8 +80,11 @@ function createDefaultProfile(): PlayerProfile {
     partUpgrades: {
       frame: 1,
       wheel: 1,
+      tank_tread: 0,
       engine: 0,
       saw: 0,
+      drill: 0,
+      chainsaw: 0,
       gas: 0,
       bomb: 0,
     },
@@ -140,8 +143,11 @@ export class ProfileStore {
         partUpgrades: {
           frame: parsed.partUpgrades?.frame ?? def.partUpgrades.frame,
           wheel: parsed.partUpgrades?.wheel ?? def.partUpgrades.wheel,
+          tank_tread: parsed.partUpgrades?.tank_tread ?? def.partUpgrades.tank_tread,
           engine: parsed.partUpgrades?.engine ?? def.partUpgrades.engine,
           saw: parsed.partUpgrades?.saw ?? def.partUpgrades.saw,
+          drill: parsed.partUpgrades?.drill ?? def.partUpgrades.drill,
+          chainsaw: parsed.partUpgrades?.chainsaw ?? def.partUpgrades.chainsaw,
           gas: parsed.partUpgrades?.gas ?? def.partUpgrades.gas,
           bomb: parsed.partUpgrades?.bomb ?? def.partUpgrades.bomb,
         },
@@ -216,6 +222,19 @@ export class ProfileStore {
       this.profile.blueprints.find((b) => b.id === targetId) ??
       this.profile.blueprints[0]
     );
+  }
+
+  public getMostPlayedBotId(): string {
+    let bestId = this.profile.activeBotId || this.profile.blueprints[0]?.id || 'bot_1';
+    let bestMatches = -1;
+    for (const bp of this.profile.blueprints) {
+      const m = this.profile.botStats[bp.id]?.matches ?? 0;
+      if (m > bestMatches) {
+        bestMatches = m;
+        bestId = bp.id;
+      }
+    }
+    return bestId;
   }
 
   public buySkin(id: string): boolean {

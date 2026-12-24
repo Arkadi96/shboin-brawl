@@ -13,7 +13,7 @@ import { MAPS, renderParallaxBackground, type MapDefinition } from '../config/ma
 import { WEAPONS } from '../config/weapons';
 import { AIController, type AIDecision } from './AIController';
 import { Arena } from './Arena';
-import { BotSystem } from './BotSystem';
+import { BotSystem, type BotControlKey } from './BotSystem';
 import { Camera } from './Camera';
 import { FogOfWar } from './FogOfWar';
 import type { ProfileStore } from './ProfileStore';
@@ -57,6 +57,7 @@ export class GameEngine {
   private activeBlueprint!: BotBlueprint;
   private turnTimeRemaining = 20;
   private selectedWeapon: WeaponId | null = null;
+  private botCommandOpen = false;
 
   private playerAmmo: Record<WeaponId, number> = {
     arbalet: Infinity,
@@ -175,7 +176,7 @@ export class GameEngine {
     this.syncPlayerSkins();
 
     Matter.World.add(this.engine.world, [this.player.composite, this.ai.composite]);
-    this.arena.generateAIFort(AI_ZONE.spawnX);
+    // AI wooden fort removed per user request
 
     const callbacks = {
       onSpawnParticles: (p: Particle[]) => this.particles.push(...p),
@@ -216,8 +217,11 @@ export class GameEngine {
     const aiUpgrades = {
       frame: aiTier,
       wheel: aiTier,
+      tank_tread: aiTier,
       engine: aiTier,
       saw: aiTier,
+      drill: aiTier,
+      chainsaw: aiTier,
       gas: aiTier,
       bomb: aiTier,
     };
@@ -257,12 +261,26 @@ export class GameEngine {
     this.xpGain = 0;
     this.leveledUp = false;
     this.isPointerDown = false;
+    this.botCommandOpen = false;
     this.aimValid = false;
     this.moveDir = 0;
     this.aiPlan = null;
 
     const playerStarts = Math.random() < 0.5;
     this.startTurnIntro(playerStarts ? 'player' : 'ai', true);
+  }
+
+  public togglePlayerBotControl(key: BotControlKey): void {
+    const pBot = this.botSystem.getBot('player');
+    if (!pBot) return;
+    this.botSystem.toggleControl(pBot, key);
+    this.pushHud(true);
+  }
+
+  public closeBotCommand(): void {
+    if (!this.botCommandOpen) return;
+    this.botCommandOpen = false;
+    this.pushHud(true);
   }
 
   public selectWeapon(weaponId: WeaponId): void {
@@ -450,6 +468,24 @@ export class GameEngine {
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.paused || this.phase !== 'PLAYER_TURN') return;
       const pos = getCanvasPos(e);
+
+      // Tap on player's robot opens/closes its floating command overlay
+      if (!this.selectedWeapon) {
+        const pBot = this.botSystem.getBot('player');
+        if (pBot) {
+          const world = this.camera.screenToWorld(pos.x, pos.y);
+          const c = this.botSystem.getBotCenter(pBot);
+          if (Math.hypot(world.x - c.x, world.y - c.y) <= 68) {
+            this.botCommandOpen = !this.botCommandOpen;
+            this.pushHud(true);
+            return;
+          }
+        }
+        if (this.botCommandOpen) {
+          this.botCommandOpen = false;
+          this.pushHud(true);
+        }
+      }
 
       this.canvas.setPointerCapture(e.pointerId);
       this.isPointerDown = true;
@@ -935,6 +971,11 @@ export class GameEngine {
     const profile = this.profileStore.getProfile();
     const pBot = this.botSystem.getBot('player');
     const aBot = this.botSystem.getBot('ai');
+    let botCommandPos: { x: number; y: number } | null = null;
+    if (this.botCommandOpen && pBot) {
+      const c = this.botSystem.getBotCenter(pBot);
+      botCommandPos = this.camera.worldToScreen(c.x, c.y - 54);
+    }
 
     this.onHudUpdate({
       phase: this.phase,
@@ -962,6 +1003,10 @@ export class GameEngine {
       leveledUp: this.leveledUp,
       playerLevel: profile.level,
       playerFloatingInWater: this.player.isFloatingInWater,
+      botCommandOpen: this.botCommandOpen && !!pBot,
+      botCommandPos,
+      botCapabilities: pBot ? this.botSystem.getCapabilities(pBot) : [],
+      botControls: pBot ? { ...pBot.controls } : null,
       bannerText: this.bannerText,
       toastText: this.toastText,
       winner: this.winner,

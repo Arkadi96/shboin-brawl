@@ -1,5 +1,8 @@
+import type { BotControlKey } from './BotSystem';
+
 export type AppScreen =
   | 'MENU'
+  | 'MATCHMAKING'
   | 'BOT_SELECT'
   | 'GARAGE'
   | 'RECORDS'
@@ -82,6 +85,10 @@ export interface GameHudState {
   leveledUp: boolean;
   playerLevel: number;
   playerFloatingInWater: boolean;
+  botCommandOpen: boolean;
+  botCommandPos: { x: number; y: number } | null;
+  botCapabilities: BotControlKey[];
+  botControls: Record<BotControlKey, boolean> | null;
   bannerText: string;
   toastText: string;
   winner: Side | 'draw' | null;
