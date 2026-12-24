@@ -30,9 +30,9 @@ hud = new HUD(hudRoot, engine, () => {
 hud.setVisible(false);
 
 menu = new MenuOverlay(menuRoot, profileStore, {
-  onPlay: (botId) => {
+  onPlay: (botId, mapId) => {
     hud?.setVisible(true);
-    engine.initMatch(false, botId);
+    engine.initMatch(false, botId, mapId);
   },
   onScreenChange: (screen) => {
     if (screen !== 'GAME') {

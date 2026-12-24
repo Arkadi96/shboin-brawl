@@ -1,11 +1,12 @@
 import { calculateBotStats } from '../config/botParts';
+import { MAPS, type MapDefinition } from '../config/maps';
 import { SKINS, type SkinCategory } from '../config/skins';
 import { xpForNextLevel, type ProfileStore } from '../game/ProfileStore';
 import type { AppScreen } from '../game/types';
 import { WorkshopOverlay } from './WorkshopOverlay';
 
 export interface MenuCallbacks {
-  onPlay: (botId: string) => void;
+  onPlay: (botId: string, mapId: string) => void;
   onScreenChange: (screen: AppScreen) => void;
 }
 
@@ -18,6 +19,7 @@ export class MenuOverlay {
   private screen: AppScreen = 'MENU';
   private storeTab: SkinCategory = 'hat';
   private collectionTab: SkinCategory = 'hat';
+  private pendingMap: MapDefinition = MAPS[0];
 
   constructor(root: HTMLElement, store: ProfileStore, callbacks: MenuCallbacks) {
     this.root = root;
@@ -37,6 +39,9 @@ export class MenuOverlay {
   public show(screen: AppScreen): void {
     this.screen = screen;
     this.callbacks.onScreenChange(screen);
+    if (screen === 'BOT_SELECT') {
+      this.pendingMap = MAPS[Math.floor(Math.random() * MAPS.length)];
+    }
     if (screen === 'GARAGE') {
       this.root.style.display = 'flex';
       this.workshop.open();
@@ -63,7 +68,7 @@ export class MenuOverlay {
           <div class="menu-header">
             <div>
               <h1 class="game-logo">SHBOIN BRAWL</h1>
-              <div class="menu-sub">2D Tactical Fort & Bot Arena • v1.0</div>
+              <div class="menu-sub">2D Tactical Fort & Bot Arena • v1.1</div>
             </div>
             <div class="profile-pills">
               <div class="coin-pill">Lv.${profile.level} (${profile.xp}/${nextXp} XP) • 🪙 ${profile.coins}</div>
@@ -91,6 +96,8 @@ export class MenuOverlay {
     }
 
     if (this.screen === 'BOT_SELECT') {
+      const m = this.pendingMap;
+      const lakesLabel = m.initialLakes.length === 1 ? '1 Lake' : `${m.initialLakes.length} Lakes`;
       this.root.innerHTML = `
         <div class="menu-panel wide">
           <div class="menu-header">
@@ -100,6 +107,15 @@ export class MenuOverlay {
               <button class="btn compact" data-action="back">Back</button>
             </div>
           </div>
+
+          <div class="map-preview-card" style="background:linear-gradient(135deg, ${m.skyTop}, ${m.skyMid}, ${m.terrainTopColor})">
+            <div>
+              <div class="map-preview-label">NEXT BATTLEFIELD</div>
+              <div class="map-preview-name">${m.name}</div>
+            </div>
+            <div class="map-preview-meta">${lakesLabel} • ${m.treeStyle.toUpperCase()}</div>
+          </div>
+
           <div class="items-grid">
             ${profile.blueprints
               .map((bp) => {
@@ -110,11 +126,15 @@ export class MenuOverlay {
                     ? `${Math.round((st.wins / st.matches) * 100)}% WR (${st.matches})`
                     : '0 matches';
                 const isActive = bp.id === profile.activeBotId;
+                const desc =
+                  bp.parts.length === 0
+                    ? `Empty (Solo Fight) • ${wr}`
+                    : `❤️ ${stats.hp} • ⚔️ ${stats.damage} • 🚀 ${stats.speed} • ${wr}`;
                 return `
                   <div class="skin-card">
                     <div class="skin-info">
                       <div class="skin-name">${bp.name} ${isActive ? '⭐' : ''}</div>
-                      <div class="skin-desc">❤️ ${stats.hp} • ⚔️ ${stats.damage} • 🚀 ${stats.speed} • ${wr}</div>
+                      <div class="skin-desc">${desc}</div>
                     </div>
                     <button class="btn primary compact" data-fight="${bp.id}">FIGHT!</button>
                   </div>
@@ -132,7 +152,7 @@ export class MenuOverlay {
           const id = el.dataset.fight!;
           this.store.setActiveBot(id);
           this.show('GAME');
-          this.callbacks.onPlay(id);
+          this.callbacks.onPlay(id, this.pendingMap.id);
         });
       });
       return;
@@ -330,7 +350,11 @@ export class MenuOverlay {
               </div>
             </div>
             <div class="setting-row">
-              <span>Reset Progress</span>
+              <span>Developer Mode (Test Everything)</span>
+              <button class="btn compact primary" data-action="dev-mode">🛠️ +99,999 🪙 & Lv.20</button>
+            </div>
+            <div class="setting-row">
+              <span>Reset Coins & Skins</span>
               <button class="btn compact warn" data-action="reset">Reset Profile</button>
             </div>
           </div>
@@ -345,6 +369,9 @@ export class MenuOverlay {
         el.addEventListener('click', () => {
           this.store.updateSettings({ turnTimeSec: Number(el.dataset.turntime) });
         });
+      });
+      this.root.querySelector('[data-action="dev-mode"]')?.addEventListener('click', () => {
+        this.store.enableDevMode();
       });
       this.root.querySelector('[data-action="reset"]')?.addEventListener('click', () => {
         this.store.resetProfile();

@@ -148,7 +148,7 @@ export class GameEngine {
     this.toastTimerMs = durationMs;
   }
 
-  public initMatch(startPaused = false, botId?: string): void {
+  public initMatch(startPaused = false, botId?: string, mapId?: string): void {
     this.paused = startPaused;
     this.engine = Matter.Engine.create({
       gravity: { x: 0, y: 1, scale: 0.001 },
@@ -158,7 +158,9 @@ export class GameEngine {
 
     this.particles = [];
     this.floatingTexts = [];
-    this.currentMap = MAPS[Math.floor(Math.random() * MAPS.length)];
+    this.currentMap =
+      (mapId ? MAPS.find((m) => m.id === mapId) : undefined) ??
+      MAPS[Math.floor(Math.random() * MAPS.length)];
 
     this.fog = new FogOfWar();
     this.camera = new Camera();
@@ -195,17 +197,19 @@ export class GameEngine {
     );
     this.weapons.setBotSystem(this.botSystem);
 
-    // Spawn player's chosen robot & level-matched enemy robot
+    // Spawn player's chosen robot (if not empty) & level-matched enemy robot
     const profile = this.profileStore.getProfile();
     this.activeBlueprint = this.profileStore.getBlueprintById(botId);
-    const pBotX = PLAYER_ZONE.spawnX + 115;
-    this.botSystem.spawnBot(
-      'player',
-      this.activeBlueprint,
-      profile.partUpgrades,
-      pBotX,
-      this.arena.getTerrainHeight(pBotX)
-    );
+    if (this.activeBlueprint.parts.length > 0) {
+      const pBotX = PLAYER_ZONE.spawnX + 115;
+      this.botSystem.spawnBot(
+        'player',
+        this.activeBlueprint,
+        profile.partUpgrades,
+        pBotX,
+        this.arena.getTerrainHeight(pBotX)
+      );
+    }
 
     const aiBp = AI_BOT_BLUEPRINTS[Math.floor(Math.random() * AI_BOT_BLUEPRINTS.length)];
     const aiTier = Math.max(1, Math.min(5, Math.ceil(profile.level / 2)));

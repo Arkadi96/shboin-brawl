@@ -128,39 +128,9 @@ export interface BotBlueprint {
 }
 
 export const STARTER_BLUEPRINTS: BotBlueprint[] = [
-  {
-    id: 'bot_1',
-    name: 'Scrap Rover',
-    parts: [
-      { type: 'frame', x: -55, y: 0, x2: 55, y2: 0 },
-      { type: 'frame', x: -40, y: -32, x2: 40, y2: -32 },
-      { type: 'frame', x: -40, y: 0, x2: -40, y2: -32 },
-      { type: 'frame', x: 40, y: 0, x2: 40, y2: -32 },
-      { type: 'wheel', x: -42, y: 14 },
-      { type: 'wheel', x: 42, y: 14 },
-    ],
-  },
-  {
-    id: 'bot_2',
-    name: 'Heavy Wedge',
-    parts: [
-      { type: 'frame', x: -60, y: 0, x2: 60, y2: 0 },
-      { type: 'frame', x: -45, y: 0, x2: 0, y2: -40 },
-      { type: 'frame', x: 0, y: -40, x2: 58, y2: 0 },
-      { type: 'wheel', x: -45, y: 14 },
-      { type: 'wheel', x: 0, y: 14 },
-      { type: 'wheel', x: 45, y: 14 },
-    ],
-  },
-  {
-    id: 'bot_3',
-    name: 'Custom Bot 3',
-    parts: [
-      { type: 'frame', x: -45, y: 0, x2: 45, y2: 0 },
-      { type: 'wheel', x: -35, y: 14 },
-      { type: 'wheel', x: 35, y: 14 },
-    ],
-  },
+  { id: 'bot_1', name: 'Bot 1', parts: [] },
+  { id: 'bot_2', name: 'Bot 2', parts: [] },
+  { id: 'bot_3', name: 'Bot 3', parts: [] },
 ];
 
 export const AI_BOT_BLUEPRINTS: BotBlueprint[] = [
@@ -222,6 +192,9 @@ export function calculateBotStats(
   blueprint: BotBlueprint,
   upgrades: Record<BotPartType, number>
 ): BotStats {
+  if (blueprint.parts.length === 0) {
+    return { hp: 0, damage: 0, speed: 0, partCount: 0 };
+  }
   let hp = 0;
   let damage = 0;
   let speed = 0;

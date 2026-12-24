@@ -17,6 +17,7 @@ export class WorkshopOverlay {
 
   private activeSlotIdx = 0;
   private workingBp: BotBlueprint | null = null;
+  private redoStack: BlueprintPart[] = [];
   private selectedPart: BotPartType = 'frame';
   private dragStart: { x: number; y: number } | null = null;
   private dragEnd: { x: number; y: number } | null = null;
@@ -40,6 +41,7 @@ export class WorkshopOverlay {
     const bps = this.store.getProfile().blueprints;
     const src = bps[this.activeSlotIdx] ?? bps[0];
     this.workingBp = JSON.parse(JSON.stringify(src)) as BotBlueprint;
+    this.redoStack = [];
   }
 
   private countPart(type: BotPartType): number {
@@ -92,8 +94,9 @@ export class WorkshopOverlay {
             <canvas class="workshop-canvas" width="420" height="200" data-el="bp-canvas"></canvas>
 
             <div class="slot-row">
-              <button class="btn compact" data-action="undo">Undo</button>
-              <button class="btn compact" data-action="clear">Clear</button>
+              <button class="btn compact" data-action="undo" ${bp.parts.length === 0 ? 'disabled' : ''}>Undo</button>
+              <button class="btn compact" data-action="redo" ${this.redoStack.length === 0 ? 'disabled' : ''}>Redo</button>
+              <button class="btn compact" data-action="clear" ${bp.parts.length === 0 ? 'disabled' : ''}>Clear</button>
               <button class="btn primary compact" data-action="save">Save & Use</button>
             </div>
           </div>
@@ -178,7 +181,16 @@ export class WorkshopOverlay {
 
     this.root.querySelector('[data-action="undo"]')?.addEventListener('click', () => {
       if (this.workingBp && this.workingBp.parts.length > 0) {
-        this.workingBp.parts.pop();
+        const popped = this.workingBp.parts.pop()!;
+        this.redoStack.push(popped);
+        this.render();
+      }
+    });
+
+    this.root.querySelector('[data-action="redo"]')?.addEventListener('click', () => {
+      if (this.workingBp && this.redoStack.length > 0) {
+        const restored = this.redoStack.pop()!;
+        this.workingBp.parts.push(restored);
         this.render();
       }
     });
@@ -186,6 +198,7 @@ export class WorkshopOverlay {
     this.root.querySelector('[data-action="clear"]')?.addEventListener('click', () => {
       if (this.workingBp) {
         this.workingBp.parts = [];
+        this.redoStack = [];
         this.render();
       }
     });
@@ -241,6 +254,7 @@ export class WorkshopOverlay {
       this.dragStart = null;
       this.dragEnd = null;
 
+      this.redoStack = [];
       if (this.selectedPart === 'frame') {
         const dist = Math.hypot(d.x - s.x, d.y - s.y);
         const part: BlueprintPart =

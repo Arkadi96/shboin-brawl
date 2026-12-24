@@ -694,3 +694,34 @@ body,
 .history-row.loss {
   border-left-color: #ef4444;
 }
+
+.map-preview-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  margin-bottom: 12px;
+}
+
+.map-preview-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #fde047;
+}
+
+.map-preview-name {
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.map-preview-meta {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.55);
+  padding: 4px 10px;
+  border-radius: 999px;
+}

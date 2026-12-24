@@ -117,7 +117,10 @@ export class BotSystem {
     upgrades: Record<BotPartType, number>,
     spawnX: number,
     terrainY: number
-  ): BattleBot {
+  ): BattleBot | null {
+    if (blueprint.parts.length === 0) {
+      return null;
+    }
     const botId = this.nextBotId++;
     const group = side === 'player' ? -3 : -4;
     const mirror = side === 'ai' ? -1 : 1;
@@ -427,8 +430,17 @@ export class BotSystem {
         );
       }
 
-      // 1. Drive wheels & engines toward target
-      if (Math.abs(dx) > 26) {
+      // 1. Wheels ONLY rotate and drive when an Engine is attached!
+      const hasEngines = bot.engines.length > 0;
+      if (!hasEngines) {
+        for (const w of bot.wheels) {
+          Matter.Body.setAngularVelocity(w.body, 0);
+          Matter.Body.setVelocity(w.body, {
+            x: w.body.velocity.x * 0.7,
+            y: w.body.velocity.y,
+          });
+        }
+      } else if (Math.abs(dx) > 26) {
         for (const w of bot.wheels) {
           const spec = getPartTierSpec('wheel', w.tier);
           Matter.Body.setAngularVelocity(w.body, dir * 0.22 * spec.power);

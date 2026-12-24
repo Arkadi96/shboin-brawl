@@ -12,7 +12,7 @@ import {
 } from '../config/constants';
 import { getSkinById, type SkinCategory } from '../config/skins';
 
-const STORAGE_KEY = 'shboin_brawl_profile_v2';
+const STORAGE_KEY = 'shboin_brawl_profile_v3';
 
 export interface EquippedSkins {
   hat: string | null;
@@ -308,6 +308,13 @@ export class ProfileStore {
 
   public resetProfile(): void {
     this.profile = createDefaultProfile();
+    this.save();
+  }
+
+  public enableDevMode(): void {
+    this.profile.coins = 99999;
+    this.profile.level = 20;
+    this.profile.xp = 0;
     this.save();
   }
 }
