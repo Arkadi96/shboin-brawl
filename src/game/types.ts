@@ -9,7 +9,8 @@ export type AppScreen =
   | 'STORE'
   | 'COLLECTION'
   | 'SETTINGS'
-  | 'GAME';
+  | 'GAME'
+  | 'LAB_3D';
 
 export type GamePhase =
   | 'TURN_INTRO'

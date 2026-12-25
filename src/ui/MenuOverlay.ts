@@ -7,6 +7,7 @@ import { WorkshopOverlay } from './WorkshopOverlay';
 
 export interface MenuCallbacks {
   onPlay: (botId: string, mapId: string) => void;
+  onLaunch3DLab: () => void;
   onScreenChange: (screen: AppScreen) => void;
 }
 
@@ -98,7 +99,7 @@ export class MenuOverlay {
   }
 
   private render(): void {
-    if (this.screen === 'GAME') {
+    if (this.screen === 'GAME' || this.screen === 'LAB_3D') {
       this.root.innerHTML = '';
       this.root.style.display = 'none';
       return;
@@ -115,7 +116,7 @@ export class MenuOverlay {
           <div class="menu-header">
             <div>
               <h1 class="game-logo">SHBOIN BRAWL</h1>
-              <div class="menu-sub">2D Tactical Fort & Bot Arena • v1.2</div>
+              <div class="menu-sub">2D Tactical Fort & Bot Arena • v1.3</div>
             </div>
             <div class="profile-pills">
               <div class="coin-pill">Lv.${profile.level} (${profile.xp}/${nextXp} XP) • 🪙 ${profile.coins}</div>
@@ -124,6 +125,7 @@ export class MenuOverlay {
           </div>
           <div class="menu-grid">
             <button class="menu-btn play" data-action="play">⚔️ Play PvC</button>
+            <button class="menu-btn" data-action="lab3d" style="border-color:#38bdf8;color:#7dd3fc">🧪 3D FPV Lab</button>
             <button class="menu-btn" data-action="garage">🔧 Garage</button>
             <button class="menu-btn" data-action="records">📊 Records</button>
             <button class="menu-btn" data-action="store">🛒 Store</button>
@@ -134,6 +136,10 @@ export class MenuOverlay {
       `;
 
       this.root.querySelector('[data-action="play"]')?.addEventListener('click', () => this.show('MATCHMAKING'));
+      this.root.querySelector('[data-action="lab3d"]')?.addEventListener('click', () => {
+        this.show('LAB_3D');
+        this.callbacks.onLaunch3DLab();
+      });
       this.root.querySelector('[data-action="garage"]')?.addEventListener('click', () => this.show('GARAGE'));
       this.root.querySelector('[data-action="records"]')?.addEventListener('click', () => this.show('RECORDS'));
       this.root.querySelector('[data-action="store"]')?.addEventListener('click', () => this.show('STORE'));
