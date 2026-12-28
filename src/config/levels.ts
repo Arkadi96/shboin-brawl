@@ -1,4 +1,4 @@
-import type { CellSpec, LevelConfig, MagnetData } from '../game/types';
+import type { CellSpec, LevelConfig, LevelDifficulty, MagnetData } from '../game/types';
 import { COLOR_ORDER, createColorRecord, type BeadColor } from './palette';
 
 const CHAR_MAP: Record<string, BeadColor | null> = {
@@ -265,20 +265,21 @@ interface LevelBlueprint {
   rows: number;
   slotCount: number;
   garageCols: number;
+  difficulty: LevelDifficulty;
   art: string[];
 }
 
 const BLUEPRINTS: LevelBlueprint[] = [
-  { name: 'Strawberry', cols: 14, rows: 14, slotCount: 1, garageCols: 2, art: STRAWBERRY_ART },
-  { name: 'Heart', cols: 14, rows: 14, slotCount: 2, garageCols: 2, art: HEART_ART },
-  { name: 'Sunflower', cols: 16, rows: 16, slotCount: 1, garageCols: 3, art: SUNFLOWER_ART },
-  { name: 'Tropical Fish', cols: 16, rows: 16, slotCount: 1, garageCols: 3, art: FISH_ART },
-  { name: 'Rocket', cols: 18, rows: 18, slotCount: 2, garageCols: 3, art: ROCKET_ART },
-  { name: 'Mushroom House', cols: 18, rows: 18, slotCount: 2, garageCols: 4, art: MUSHROOM_HOUSE_ART },
-  { name: 'Butterfly', cols: 20, rows: 20, slotCount: 2, garageCols: 4, art: BUTTERFLY_ART },
-  { name: 'Sailboat', cols: 20, rows: 20, slotCount: 2, garageCols: 4, art: SAILBOAT_ART },
-  { name: 'Holiday Bell', cols: 22, rows: 22, slotCount: 2, garageCols: 5, art: HOLIDAY_BELL_ART },
-  { name: 'Christmas Tree', cols: 28, rows: 28, slotCount: 3, garageCols: 5, art: CHRISTMAS_TREE_ART },
+  { name: 'Strawberry', cols: 14, rows: 14, slotCount: 1, garageCols: 2, difficulty: 'easy', art: STRAWBERRY_ART },
+  { name: 'Heart', cols: 14, rows: 14, slotCount: 2, garageCols: 2, difficulty: 'easy', art: HEART_ART },
+  { name: 'Sunflower', cols: 16, rows: 16, slotCount: 1, garageCols: 3, difficulty: 'hard', art: SUNFLOWER_ART },
+  { name: 'Tropical Fish', cols: 16, rows: 16, slotCount: 1, garageCols: 3, difficulty: 'hard', art: FISH_ART },
+  { name: 'Rocket', cols: 18, rows: 18, slotCount: 2, garageCols: 3, difficulty: 'medium', art: ROCKET_ART },
+  { name: 'Mushroom House', cols: 18, rows: 18, slotCount: 2, garageCols: 4, difficulty: 'easy', art: MUSHROOM_HOUSE_ART },
+  { name: 'Butterfly', cols: 20, rows: 20, slotCount: 2, garageCols: 4, difficulty: 'hard', art: BUTTERFLY_ART },
+  { name: 'Sailboat', cols: 20, rows: 20, slotCount: 2, garageCols: 4, difficulty: 'medium', art: SAILBOAT_ART },
+  { name: 'Holiday Bell', cols: 22, rows: 22, slotCount: 2, garageCols: 5, difficulty: 'hard', art: HOLIDAY_BELL_ART },
+  { name: 'Christmas Tree', cols: 28, rows: 28, slotCount: 3, garageCols: 5, difficulty: 'expert', art: CHRISTMAS_TREE_ART },
 ];
 
 export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
@@ -309,6 +310,8 @@ export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
     splitSize,
     slotCount: bp.slotCount,
     garageCols: bp.garageCols,
+    colorCount: seenColors.size,
+    difficulty: bp.difficulty,
     grid,
   };
 });

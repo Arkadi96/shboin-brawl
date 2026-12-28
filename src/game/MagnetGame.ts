@@ -134,8 +134,23 @@ export class MagnetGame {
     this.emitSnapshot();
   }
 
+  public setMuted(muted: boolean): void {
+    this.sound.muted = muted;
+    this.emitSnapshot();
+  }
+
+  public setVolume(vol: number): void {
+    this.sound.volume = Math.max(0, Math.min(1, vol));
+    this.emitSnapshot();
+  }
+
   public toggleDevMode(): void {
     this.devMode = !this.devMode;
+    this.emitSnapshot();
+  }
+
+  public setDevMode(enabled: boolean): void {
+    this.devMode = enabled;
     this.emitSnapshot();
   }
 
@@ -716,6 +731,7 @@ export class MagnetGame {
       levelId: this.level.id,
       totalLevels: LEVELS.length,
       levelName: this.level.name,
+      difficulty: this.level.difficulty,
       featureTag: this.level.featureTag,
       score: this.score,
       status: this.status,

@@ -55,6 +55,8 @@ export interface Sparkle {
   maxLife: number;
 }
 
+export type LevelDifficulty = 'easy' | 'medium' | 'hard' | 'expert';
+
 export interface LevelConfig {
   id: number;
   name: string;
@@ -63,6 +65,8 @@ export interface LevelConfig {
   splitSize: number;
   slotCount: number;
   garageCols: number;
+  colorCount: number;
+  difficulty: LevelDifficulty;
   featureTag?: string;
   grid: Array<Array<CellSpec | null>>; // [col][row], row 0 = bottom
 }
@@ -79,6 +83,7 @@ export interface GameSnapshot {
   levelId: number;
   totalLevels: number;
   levelName: string;
+  difficulty: LevelDifficulty;
   featureTag?: string;
   score: number;
   status: GameStatus;
