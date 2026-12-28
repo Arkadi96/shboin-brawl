@@ -1,97 +1,78 @@
-import type { BotControlKey } from './BotSystem';
+import type { BeadColor } from '../config/palette';
 
-export type AppScreen =
-  | 'MENU'
-  | 'MATCHMAKING'
-  | 'BOT_SELECT'
-  | 'GARAGE'
-  | 'RECORDS'
-  | 'STORE'
-  | 'COLLECTION'
-  | 'SETTINGS'
-  | 'GAME'
-  | 'LAB_3D';
-
-export type GamePhase =
-  | 'TURN_INTRO'
-  | 'PLAYER_TURN'
-  | 'PROJECTILE_FLIGHT'
-  | 'POST_ACTION'
-  | 'AI_TURN'
-  | 'KO_DELAY'
-  | 'GAME_OVER';
-
-export type ActiveTool = 'MOVE' | 'SHOOT';
-
-export type Side = 'player' | 'ai';
-
-export type BodyPart = 'head' | 'torso' | 'limb';
-
-export type WeaponId = 'arbalet' | 'gun' | 'shotgun' | 'f1' | 'c4' | 'molotov';
-
-export type BlockType = 'wood';
-
-export interface FighterMeta {
-  side: Side;
-  part: BodyPart;
+export interface Bead {
+  id: number;
+  colorId: BeadColor;
+  col: number;
+  row: number; // row = 0 is the bottom row directly above the rail
+  visualY: number; // animated row coordinate (smoothly drops to `row`)
+  vy: number;
+  delayMs: number;
+  bounce: number;
 }
 
-export interface Particle {
+export type MagnetState = 'queued' | 'sweeping' | 'parked' | 'completing';
+
+export interface MagnetData {
+  id: number;
+  colorId: BeadColor;
+  maxCapacity: number;
+  currentCount: number;
+  state: MagnetState;
+  slotIndex: number | null;
+  railCol: number; // continuous column position [0..cols-1]
+  direction: 1 | -1;
+  recoil: number; // 0..1 squash/stretch pulse
+  flashMs: number; // bright white completion flash
+  completeProgress: number; // 0..1 zip-away animation
+}
+
+export interface FlyingBead {
+  colorId: BeadColor;
+  startX: number;
+  startY: number;
+  ctrlX: number;
+  ctrlY: number;
+  targetX: number;
+  targetY: number;
+  t: number;
+  duration: number;
+  magnetId: number;
+}
+
+export interface Sparkle {
   x: number;
   y: number;
   vx: number;
   vy: number;
+  color: string;
   radius: number;
-  color: string;
-  alpha: number;
-  lifeMs: number;
-  maxLifeMs: number;
-  gravity: number;
+  life: number;
+  maxLife: number;
 }
 
-export interface FloatingText {
-  x: number;
-  y: number;
-  vy: number;
-  text: string;
-  color: string;
-  lifeMs: number;
-  maxLifeMs: number;
-  scale: number;
+export interface LevelConfig {
+  id: number;
+  name: string;
+  cols: number;
+  rows: number;
+  splitSize: number;
+  grid: Array<Array<BeadColor | null>>; // [col][row], row 0 = bottom
 }
 
-export interface GameHudState {
-  phase: GamePhase;
-  activeTool: ActiveTool;
-  turnNumber: number;
-  turnTimeRemaining: number;
-  turnDurationSec: number;
-  activeSide: Side;
-  mapName: string;
-  selectedWeapon: WeaponId | null;
-  playerAmmo: Record<WeaponId, number>;
-  playerHp: number;
-  playerMaxHp: number;
-  playerDamageDealt: number;
-  playerBotHp: number;
-  playerBotMaxHp: number;
-  aiHp: number;
-  aiMaxHp: number;
-  aiDamageDealt: number;
-  aiBotHp: number;
-  aiBotMaxHp: number;
-  coins: number;
-  coinDelta: number;
-  xpGain: number;
-  leveledUp: boolean;
-  playerLevel: number;
-  playerFloatingInWater: boolean;
-  botCommandOpen: boolean;
-  botCommandPos: { x: number; y: number } | null;
-  botCapabilities: BotControlKey[];
-  botControls: Record<BotControlKey, boolean> | null;
-  bannerText: string;
-  toastText: string;
-  winner: Side | 'draw' | null;
-  winReason: string;
+export type GameStatus = 'playing' | 'paused' | 'won' | 'lost';
+
+export interface ColorProgress {
+  colorId: BeadColor;
+  collected: number;
+  total: number;
+}
+
+export interface GameSnapshot {
+  levelId: number;
+  levelName: string;
+  score: number;
+  status: GameStatus;
+  remainingBeads: number;
+  muted: boolean;
 }

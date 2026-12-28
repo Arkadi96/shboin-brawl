@@ -1,55 +1,101 @@
 import './styles/main.css';
-import { GameEngine } from './game/GameEngine';
-import { ProfileStore } from './game/ProfileStore';
-import { Lab3DEngine } from './lab3d/Lab3DEngine';
-import { HUD } from './ui/HUD';
-import { MenuOverlay } from './ui/MenuOverlay';
+import { LEVELS } from './config/levels';
+import { MagnetGame } from './game/MagnetGame';
+import type { GameSnapshot } from './game/types';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
-const hudRoot = document.getElementById('hud');
-const menuRoot = document.getElementById('menu-root');
-const lab3dRoot = document.getElementById('lab3d-root');
+const overlayRoot = document.getElementById('overlay-root');
 
-if (!canvas || !hudRoot || !menuRoot || !lab3dRoot) {
-  throw new Error('Missing #game-canvas, #hud, #menu-root, or #lab3d-root element');
+if (!canvas || !overlayRoot) {
+  throw new Error('Missing #game-canvas or #overlay-root');
 }
 
-const profileStore = new ProfileStore();
+let game: MagnetGame;
 
-let hud: HUD | null = null;
-let menu: MenuOverlay | null = null;
-let lab3d: Lab3DEngine | null = null;
+function renderOverlay(snap: GameSnapshot): void {
+  if (!overlayRoot) return;
 
-const engine = new GameEngine(canvas, profileStore, (state) => {
-  hud?.update(state);
-});
+  if (snap.status === 'playing') {
+    overlayRoot.innerHTML = '';
+    return;
+  }
 
-hud = new HUD(hudRoot, engine, () => {
-  engine.setPaused(true);
-  hud?.setVisible(false);
-  menu?.show('MENU');
-});
+  if (snap.status === 'paused') {
+    overlayRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-card">
+          <h1>Paused</h1>
+          <p>Level ${snap.levelId}: ${snap.levelName}</p>
+          <div class="level-row">
+            ${LEVELS.map(
+              (lvl, i) =>
+                `<button class="btn ${lvl.id === snap.levelId ? 'primary' : ''}" data-lvl="${i}">Lv.${lvl.id}</button>`
+            ).join('')}
+          </div>
+          <div class="modal-actions">
+            <button class="btn primary" data-action="resume">Resume</button>
+            <button class="btn" data-action="mute">${snap.muted ? '🔇 Sound: OFF' : '🔊 Sound: ON'}</button>
+            <button class="btn warn" data-action="retry">Restart Level</button>
+          </div>
+        </div>
+      </div>
+    `;
 
-hud.setVisible(false);
-
-menu = new MenuOverlay(menuRoot, profileStore, {
-  onPlay: (botId, mapId) => {
-    hud?.setVisible(true);
-    engine.initMatch(false, botId, mapId);
-  },
-  onLaunch3DLab: () => {
-    engine.setPaused(true);
-    hud?.setVisible(false);
-    lab3d?.destroy();
-    lab3d = new Lab3DEngine(lab3dRoot, () => {
-      lab3d = null;
-      menu?.show('MENU');
+    overlayRoot.querySelector('[data-action="resume"]')?.addEventListener('click', () => {
+      game.setPaused(false);
     });
-  },
-  onScreenChange: (screen) => {
-    if (screen !== 'GAME') {
-      engine.setPaused(true);
-      hud?.setVisible(false);
-    }
-  },
-});
+    overlayRoot.querySelector('[data-action="mute"]')?.addEventListener('click', () => {
+      game.toggleMute();
+    });
+    overlayRoot.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
+      game.retryLevel();
+    });
+    overlayRoot.querySelectorAll<HTMLElement>('[data-lvl]').forEach((el) => {
+      el.addEventListener('click', () => {
+        game.loadLevel(Number(el.dataset.lvl));
+      });
+    });
+    return;
+  }
+
+  if (snap.status === 'won') {
+    overlayRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-card">
+          <h1>Level Complete!</h1>
+          <p>${snap.levelName} cleared • Score: ${snap.score}</p>
+          <div class="modal-actions">
+            <button class="btn primary" data-action="next">Next Level</button>
+            <button class="btn" data-action="replay">Replay</button>
+          </div>
+        </div>
+      </div>
+    `;
+    overlayRoot.querySelector('[data-action="next"]')?.addEventListener('click', () => {
+      game.nextLevel();
+    });
+    overlayRoot.querySelector('[data-action="replay"]')?.addEventListener('click', () => {
+      game.retryLevel();
+    });
+    return;
+  }
+
+  if (snap.status === 'lost') {
+    overlayRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-card">
+          <h1>Slot Deadlock!</h1>
+          <p>All active slots are full with no matching beads on the bottom row.</p>
+          <div class="modal-actions">
+            <button class="btn warn" data-action="retry">Retry</button>
+          </div>
+        </div>
+      </div>
+    `;
+    overlayRoot.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
+      game.retryLevel();
+    });
+  }
+}
+
+game = new MagnetGame(canvas, renderOverlay);
