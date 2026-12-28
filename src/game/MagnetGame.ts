@@ -26,7 +26,7 @@ export class MagnetGame {
   private activeSlots: Array<MagnetData | null> = [null, null, null, null];
   private sweepingMagnet: MagnetData | null = null;
   private completingMagnets: MagnetData[] = [];
-  private queue: MagnetData[] = [];
+  private queueColumns: MagnetData[][] = [[], [], [], [], [], []];
   private flyingBeads: FlyingBead[] = [];
   private sparkles: Sparkle[] = [];
 
@@ -39,7 +39,7 @@ export class MagnetGame {
   private pulledThisPass = 0;
   private visitedCols = new Set<number>();
   private pulseTime = 0;
-  private queueShiftAnim = 0;
+  private colShiftAnim: number[] = [0, 0, 0, 0, 0, 0];
 
   private rafId = 0;
   private lastTime = performance.now();
@@ -88,7 +88,10 @@ export class MagnetGame {
     }
 
     const gen = generateExactMagnetQueue(this.level);
-    this.queue = gen.queue;
+    this.queueColumns = Array.from({ length: 6 }, () => []);
+    gen.queue.forEach((m, i) => {
+      this.queueColumns[i % 6].push(m);
+    });
     this.totalsByColor = gen.totalsByColor;
     this.collectedByColor = createColorRecord(0);
 
@@ -99,7 +102,7 @@ export class MagnetGame {
     this.sparkles = [];
     this.pulledThisPass = 0;
     this.visitedCols.clear();
-    this.queueShiftAnim = 0;
+    this.colShiftAnim = [0, 0, 0, 0, 0, 0];
     this.status = 'playing';
     if (index === 0) this.score = 0;
 
@@ -212,11 +215,12 @@ export class MagnetGame {
 
       if (this.status !== 'playing') return;
 
-      // 1. Tap on Queue magnet (only front selectable magnets)
-      const visibleQ = Math.min(this.layout.queueRects.length, this.queue.length);
-      for (let i = 0; i < visibleQ; i++) {
-        if (hitRect(x, y, this.layout.queueRects[i])) {
-          this.tryDeployFromQueue(i);
+      // 1. Tap on upper row of 6x2 Garage (only top row is selectable)
+      for (let col = 0; col < this.layout.queueTopRects.length; col++) {
+        if (hitRect(x, y, this.layout.queueTopRects[col])) {
+          if (this.queueColumns[col] && this.queueColumns[col].length > 0) {
+            this.tryDeployFromColumn(col);
+          }
           return;
         }
       }
@@ -249,29 +253,34 @@ export class MagnetGame {
     if (remainingColors.size > 2 || freeSlots < remainingColors.size) return;
 
     const firstByColor = new Map<BeadColor, MagnetData>();
-    for (let i = 0; i < this.queue.length; i++) {
-      const qm = this.queue[i];
-      const existing = firstByColor.get(qm.colorId);
-      if (existing) {
-        existing.maxCapacity += qm.maxCapacity;
-        this.queue.splice(i, 1);
-        i--;
-      } else {
-        firstByColor.set(qm.colorId, qm);
+    const maxLen = Math.max(...this.queueColumns.map((col) => col.length), 0);
+    for (let row = 0; row < maxLen; row++) {
+      for (let col = 0; col < 6; col++) {
+        const qm = this.queueColumns[col][row];
+        if (!qm) continue;
+        const existing = firstByColor.get(qm.colorId);
+        if (existing) {
+          existing.maxCapacity += qm.maxCapacity;
+          this.queueColumns[col].splice(row, 1);
+          // Re-check same row index in this column after shift
+          col--;
+        } else {
+          firstByColor.set(qm.colorId, qm);
+        }
       }
     }
   }
 
-  private tryDeployFromQueue(queueIndex: number): void {
+  private tryDeployFromColumn(col: number): void {
     const emptySlotIdx = this.activeSlots.findIndex((s) => s === null);
     if (emptySlotIdx === -1) return;
 
-    const [mag] = this.queue.splice(queueIndex, 1);
+    const mag = this.queueColumns[col]?.shift();
     if (!mag) return;
 
     mag.slotIndex = emptySlotIdx;
     this.activeSlots[emptySlotIdx] = mag;
-    this.queueShiftAnim = 1;
+    this.colShiftAnim[col] = 1;
     this.sound.playDeploy();
 
     if (!this.sweepingMagnet) {
@@ -327,7 +336,7 @@ export class MagnetGame {
       activeSlots: this.activeSlots,
       sweepingMagnet: this.sweepingMagnet,
       completingMagnets: this.completingMagnets,
-      queue: this.queue,
+      queueColumns: this.queueColumns,
       flyingBeads: this.flyingBeads,
       sparkles: this.sparkles,
       totalsByColor: this.totalsByColor,
@@ -335,7 +344,7 @@ export class MagnetGame {
       exposedBottomColors: this.getExposedBottomColors(),
       pulseTime: this.pulseTime,
       devMode: this.devMode,
-      queueShiftAnim: this.queueShiftAnim,
+      colShiftAnim: this.colShiftAnim,
     });
 
     this.rafId = requestAnimationFrame(this.loop);
@@ -344,8 +353,10 @@ export class MagnetGame {
   private update(dtMs: number): void {
     const dtSec = dtMs / 1000;
     this.pulseTime += dtSec;
-    if (this.queueShiftAnim > 0) {
-      this.queueShiftAnim = Math.max(0, this.queueShiftAnim - dtSec * 4.5);
+    for (let c = 0; c < 6; c++) {
+      if (this.colShiftAnim[c] > 0) {
+        this.colShiftAnim[c] = Math.max(0, this.colShiftAnim[c] - dtSec * 5.0);
+      }
     }
 
     // 1. Update Gravity Drops on Grid Beads (whole-row drops, no wobble)

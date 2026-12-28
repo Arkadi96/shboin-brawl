@@ -21,7 +21,8 @@ export interface LayoutMetrics {
   railLeft: number;
   railRight: number;
   slotRects: Rect[];
-  queueRects: Rect[];
+  queueTopRects: Rect[];
+  queueBottomRects: Rect[];
 }
 
 export interface RenderState {
@@ -33,7 +34,7 @@ export interface RenderState {
   activeSlots: Array<MagnetData | null>;
   sweepingMagnet: MagnetData | null;
   completingMagnets: MagnetData[];
-  queue: MagnetData[];
+  queueColumns: MagnetData[][];
   flyingBeads: FlyingBead[];
   sparkles: Sparkle[];
   totalsByColor: Record<BeadColor, number>;
@@ -41,7 +42,7 @@ export interface RenderState {
   exposedBottomColors: Set<BeadColor>;
   pulseTime: number;
   devMode: boolean;
-  queueShiftAnim: number;
+  colShiftAnim: number[];
 }
 
 export class Renderer {
@@ -70,9 +71,9 @@ export class Renderer {
       h: pauseSize,
     };
 
-    // 2. Playable Grid Board (~49% height)
+    // 2. Playable Grid Board (~43% height)
     const boardTop = hudH + 6;
-    const maxBoardH = Math.round(height * 0.49);
+    const maxBoardH = Math.round(height * 0.43);
     const maxBoardW = width - padX * 2;
     const cellSize = Math.floor(Math.min((maxBoardW - 16) / cols, (maxBoardH - 16) / rows));
     const gridW = cellSize * cols;
@@ -87,16 +88,16 @@ export class Renderer {
       h: gridH + 16,
     };
 
-    // 3. Horizontal Sweeping Rail (~10% height)
-    const railY = boardRect.y + boardRect.h + Math.max(30, Math.round(height * 0.048));
+    // 3. Horizontal Sweeping Rail
+    const railY = boardRect.y + boardRect.h + Math.max(22, Math.round(height * 0.036));
     const railLeft = boardRect.x;
     const railRight = boardRect.x + boardRect.w;
 
-    // 4. Active Slots Row (~15% height)
-    const slotsTop = railY + Math.max(36, Math.round(height * 0.055));
+    // 4. Active Slots Row
+    const slotsTop = railY + Math.max(26, Math.round(height * 0.042));
     const slotGap = 10;
-    const slotW = Math.floor((maxBoardW - slotGap * (slotCount - 1)) / slotCount);
-    const slotH = Math.min(82, Math.max(62, Math.round(height * 0.115)));
+    const slotW = Math.min(84, Math.floor((maxBoardW - slotGap * (slotCount - 1)) / slotCount));
+    const slotH = Math.min(68, Math.max(54, Math.round(height * 0.095)));
     const slotsStartX = Math.round((width - (slotW * slotCount + slotGap * (slotCount - 1))) / 2);
     const slotRects: Rect[] = [];
     for (let i = 0; i < slotCount; i++) {
@@ -108,20 +109,19 @@ export class Renderer {
       });
     }
 
-    // 5. Next 3 Upcoming Magnets (Old-Style 3-Slot Garage)
-    const queueTop = slotsTop + slotH + Math.max(16, Math.round(height * 0.025));
-    const queueCount = 3;
-    const qSize = Math.min(slotW - 4, Math.max(54, Math.round(height * 0.092)));
-    const qGap = 14;
-    const qStartX = Math.round((width - (qSize * queueCount + qGap * (queueCount - 1))) / 2);
-    const queueRects: Rect[] = [];
-    for (let i = 0; i < queueCount; i++) {
-      queueRects.push({
-        x: qStartX + i * (qSize + qGap),
-        y: queueTop,
-        w: qSize,
-        h: qSize,
-      });
+    // 5. 6x2 Vertical-Filling Garage (6 upper selectable, 6 lower inactive preview)
+    const queueTop = slotsTop + slotH + Math.max(10, Math.round(height * 0.015));
+    const gGapX = 6;
+    const gGapY = 6;
+    const gW = Math.floor((maxBoardW - gGapX * 5) / 6);
+    const gH = Math.min(gW, Math.max(44, Math.round(height * 0.076)));
+    const gStartX = Math.round((width - (gW * 6 + gGapX * 5)) / 2);
+    const queueTopRects: Rect[] = [];
+    const queueBottomRects: Rect[] = [];
+    for (let c = 0; c < 6; c++) {
+      const x = gStartX + c * (gW + gGapX);
+      queueTopRects.push({ x, y: queueTop, w: gW, h: gH });
+      queueBottomRects.push({ x, y: queueTop + gH + gGapY, w: gW, h: gH });
     }
 
     return {
@@ -137,7 +137,8 @@ export class Renderer {
       railLeft,
       railRight,
       slotRects,
-      queueRects,
+      queueTopRects,
+      queueBottomRects,
     };
   }
 
@@ -575,52 +576,98 @@ export class Renderer {
 
   private renderQueue(ctx: CanvasRenderingContext2D, layout: LayoutMetrics, state: RenderState): void {
     const hasFreeSlot = state.activeSlots.some((s) => s === null);
-    const visibleCount = Math.min(layout.queueRects.length, state.queue.length);
 
-    // Draw 3 old-style rounded-square garage frames
-    for (let i = 0; i < layout.queueRects.length; i++) {
-      const r = layout.queueRects[i];
+    for (let c = 0; c < 6; c++) {
+      const topR = layout.queueTopRects[c];
+      const botR = layout.queueBottomRects[c];
+      const colQueue = state.queueColumns[c] ?? [];
+
+      // Upper row: selectable slot
       ctx.save();
-      ctx.fillStyle = 'rgba(20, 34, 48, 0.55)';
+      ctx.fillStyle = 'rgba(20, 34, 48, 0.62)';
       ctx.strokeStyle =
-        hasFreeSlot && i < visibleCount ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = hasFreeSlot && i < visibleCount ? 1.8 : 1.5;
+        hasFreeSlot && colQueue.length > 0 ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = hasFreeSlot && colQueue.length > 0 ? 1.8 : 1.2;
       ctx.beginPath();
-      ctx.roundRect(r.x, r.y, r.w, r.h, 12);
+      ctx.roundRect(topR.x, topR.y, topR.w, topR.h, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      // Lower row: inactive preview slot
+      ctx.fillStyle = 'rgba(14, 24, 34, 0.55)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.roundRect(botR.x, botR.y, botR.w, botR.h, 10);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
-    }
 
-    // Clip and draw 3 horseshoe magnets sliding left on shift
-    if (visibleCount > 0 && layout.queueRects.length > 0) {
-      const firstR = layout.queueRects[0];
-      const lastR = layout.queueRects[layout.queueRects.length - 1];
+      if (colQueue.length === 0) continue;
+
+      // Clip column strip and animate vertical upward shift on removal
+      const shiftY = (state.colShiftAnim[c] ?? 0) * (botR.y - topR.y);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(firstR.x - 4, firstR.y - 4, lastR.x + lastR.w - firstR.x + 8, firstR.h + 8);
+      ctx.rect(topR.x - 2, topR.y - 2, topR.w + 4, botR.y + botR.h - topR.y + 4);
       ctx.clip();
 
-      if (!hasFreeSlot) ctx.globalAlpha = 0.6;
-      for (let i = 0; i < visibleCount; i++) {
-        const r = layout.queueRects[i];
-        const mag = state.queue[i];
-        const shiftX = state.queueShiftAnim * (r.w + 14);
-        const cx = r.x + r.w / 2 + shiftX;
-        const cy = r.y + r.h / 2;
-
+      const magnetSize = topR.w * 0.28;
+      const topMag = colQueue[0];
+      if (topMag) {
+        ctx.save();
+        if (!hasFreeSlot) ctx.globalAlpha = 0.6;
         this.drawHorseshoeMagnet(
           ctx,
-          cx,
-          cy,
-          r.w * 0.31,
-          mag.colorId,
-          `${mag.maxCapacity}`,
+          topR.x + topR.w / 2,
+          topR.y + topR.h * 0.45 + shiftY,
+          magnetSize,
+          topMag.colorId,
+          `${topMag.maxCapacity}`,
           0,
-          mag.maxCapacity,
+          topMag.maxCapacity,
           false
         );
+        ctx.restore();
       }
+
+      const botMag = colQueue[1];
+      if (botMag) {
+        ctx.save();
+        ctx.globalAlpha = 0.52;
+        this.drawHorseshoeMagnet(
+          ctx,
+          botR.x + botR.w / 2,
+          botR.y + botR.h * 0.45 + shiftY,
+          magnetSize * 0.92,
+          botMag.colorId,
+          `${botMag.maxCapacity}`,
+          0,
+          botMag.maxCapacity,
+          false
+        );
+        ctx.restore();
+      }
+
+      const nextMag = colQueue[2];
+      if (nextMag && shiftY > 1) {
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        this.drawHorseshoeMagnet(
+          ctx,
+          botR.x + botR.w / 2,
+          botR.y + (botR.y - topR.y) + botR.h * 0.45 + shiftY,
+          magnetSize * 0.92,
+          nextMag.colorId,
+          `${nextMag.maxCapacity}`,
+          0,
+          nextMag.maxCapacity,
+          false
+        );
+        ctx.restore();
+      }
+
       ctx.restore();
     }
   }
