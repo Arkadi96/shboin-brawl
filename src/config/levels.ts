@@ -269,16 +269,16 @@ interface LevelBlueprint {
 }
 
 const BLUEPRINTS: LevelBlueprint[] = [
-  { name: 'Strawberry', cols: 14, rows: 14, slotCount: 2, garageCols: 3, art: STRAWBERRY_ART },
-  { name: 'Heart', cols: 14, rows: 14, slotCount: 3, garageCols: 3, art: HEART_ART },
-  { name: 'Sunflower', cols: 16, rows: 16, slotCount: 2, garageCols: 4, art: SUNFLOWER_ART },
-  { name: 'Tropical Fish', cols: 16, rows: 16, slotCount: 2, garageCols: 4, art: FISH_ART },
-  { name: 'Rocket', cols: 18, rows: 18, slotCount: 3, garageCols: 4, art: ROCKET_ART },
-  { name: 'Mushroom House', cols: 18, rows: 18, slotCount: 3, garageCols: 5, art: MUSHROOM_HOUSE_ART },
-  { name: 'Butterfly', cols: 20, rows: 20, slotCount: 3, garageCols: 5, art: BUTTERFLY_ART },
-  { name: 'Sailboat', cols: 20, rows: 20, slotCount: 3, garageCols: 5, art: SAILBOAT_ART },
-  { name: 'Holiday Bell', cols: 22, rows: 22, slotCount: 3, garageCols: 6, art: HOLIDAY_BELL_ART },
-  { name: 'Christmas Tree', cols: 28, rows: 28, slotCount: 4, garageCols: 6, art: CHRISTMAS_TREE_ART },
+  { name: 'Strawberry', cols: 14, rows: 14, slotCount: 1, garageCols: 2, art: STRAWBERRY_ART },
+  { name: 'Heart', cols: 14, rows: 14, slotCount: 2, garageCols: 2, art: HEART_ART },
+  { name: 'Sunflower', cols: 16, rows: 16, slotCount: 1, garageCols: 3, art: SUNFLOWER_ART },
+  { name: 'Tropical Fish', cols: 16, rows: 16, slotCount: 1, garageCols: 3, art: FISH_ART },
+  { name: 'Rocket', cols: 18, rows: 18, slotCount: 2, garageCols: 3, art: ROCKET_ART },
+  { name: 'Mushroom House', cols: 18, rows: 18, slotCount: 2, garageCols: 4, art: MUSHROOM_HOUSE_ART },
+  { name: 'Butterfly', cols: 20, rows: 20, slotCount: 2, garageCols: 4, art: BUTTERFLY_ART },
+  { name: 'Sailboat', cols: 20, rows: 20, slotCount: 2, garageCols: 4, art: SAILBOAT_ART },
+  { name: 'Holiday Bell', cols: 22, rows: 22, slotCount: 2, garageCols: 5, art: HOLIDAY_BELL_ART },
+  { name: 'Christmas Tree', cols: 28, rows: 28, slotCount: 3, garageCols: 5, art: CHRISTMAS_TREE_ART },
 ];
 
 export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
