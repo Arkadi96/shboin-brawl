@@ -71,11 +71,13 @@ export class MagnetGame {
     let nextBeadId = 1;
     for (let c = 0; c < this.level.cols; c++) {
       for (let r = 0; r < this.level.rows; r++) {
-        const color = this.level.grid[c][r];
-        if (color) {
+        const spec = this.level.grid[c][r];
+        if (spec) {
           this.grid[c][r] = {
             id: nextBeadId++,
-            colorId: color,
+            kind: spec.kind,
+            colorId: spec.kind === 'bead' ? spec.colorId : null,
+            frozen: spec.kind === 'bead' ? Boolean(spec.frozen) : false,
             col: c,
             row: r,
             visualY: r,
@@ -133,7 +135,8 @@ export class MagnetGame {
     let count = 0;
     for (let c = 0; c < this.level.cols; c++) {
       for (let r = 0; r < this.level.rows; r++) {
-        if (this.grid[c][r]) count += 1;
+        const b = this.grid[c][r];
+        if (b && b.kind === 'bead') count += 1;
       }
     }
     return count;
@@ -151,7 +154,7 @@ export class MagnetGame {
     const set = new Set<BeadColor>();
     for (let c = 0; c < this.level.cols; c++) {
       const b = this.getLowestBeadInColumn(c);
-      if (b) set.add(b.colorId);
+      if (b && b.kind === 'bead' && b.colorId !== null) set.add(b.colorId);
     }
     return set;
   }
@@ -420,9 +423,43 @@ export class MagnetGame {
     }
   }
 
+  private spawnSparkles(x: number, y: number, color: string, count = 5): void {
+    for (let s = 0; s < count; s++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 35 + Math.random() * 55;
+      this.sparkles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        color,
+        radius: 2 + Math.random() * 2,
+        life: 0.25,
+        maxLife: 0.25,
+      });
+    }
+  }
+
   private processColumnAtMagnet(m: MagnetData, col: number, isEarlyEject = false): void {
     const targetBead = this.getLowestBeadInColumn(col);
-    if (!targetBead || targetBead.colorId !== m.colorId) return;
+    if (!targetBead || targetBead.kind !== 'bead' || targetBead.colorId !== m.colorId) return;
+
+    const start = this.renderer.getCellCenter(
+      this.layout,
+      col,
+      targetBead.visualY,
+      this.level.rows
+    );
+
+    // Frozen beads crack on the first matching hit and are pulled on the next pass
+    if (targetBead.frozen) {
+      targetBead.frozen = false;
+      this.pulledThisPass += 1;
+      m.recoil = 0.6;
+      this.sound.playCrack();
+      this.spawnSparkles(start.x, start.y, '#BAE6FD', 6);
+      return;
+    }
 
     // Pop lowest remaining bead in this column without collapsing column individually
     this.grid[col][targetBead.row] = null;
@@ -433,12 +470,6 @@ export class MagnetGame {
     this.sound.playClink(this.pulledThisPass);
 
     // Spawn curved Bezier flying bead into the horseshoe magnet
-    const start = this.renderer.getCellCenter(
-      this.layout,
-      col,
-      targetBead.visualY,
-      this.level.rows
-    );
     const target = this.renderer.getRailMagnetPos(this.layout, m.railCol);
     this.flyingBeads.push({
       colorId: targetBead.colorId,
@@ -453,21 +484,28 @@ export class MagnetGame {
       magnetId: m.id,
     });
 
-    // Sparkles
-    const colHex = BEAD_COLORS[targetBead.colorId].light;
-    for (let s = 0; s < 5; s++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = 35 + Math.random() * 55;
-      this.sparkles.push({
-        x: start.x,
-        y: start.y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        color: colHex,
-        radius: 2 + Math.random() * 2,
-        life: 0.25,
-        maxLife: 0.25,
-      });
+    this.spawnSparkles(start.x, start.y, BEAD_COLORS[targetBead.colorId].light, 5);
+
+    // Shatter any orthogonally adjacent wooden crates
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const [dc, dr] of dirs) {
+      const nc = col + dc;
+      const nr = targetBead.row + dr;
+      if (nc >= 0 && nc < this.level.cols && nr >= 0 && nr < this.level.rows) {
+        const nb = this.grid[nc][nr];
+        if (nb && nb.kind === 'crate') {
+          this.grid[nc][nr] = null;
+          this.sound.playCrack();
+          this.score += 25;
+          const cp = this.renderer.getCellCenter(this.layout, nc, nb.visualY, this.level.rows);
+          this.spawnSparkles(cp.x, cp.y, '#D4A373', 7);
+        }
+      }
     }
 
     // Drop the entire picture by 1 row only if the entire bottom row is now empty
@@ -547,6 +585,7 @@ export class MagnetGame {
       levelId: this.level.id,
       totalLevels: LEVELS.length,
       levelName: this.level.name,
+      featureTag: this.level.featureTag,
       score: this.score,
       status: this.status,
       remainingBeads: this.getRemainingBeadCount(),

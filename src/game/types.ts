@@ -1,8 +1,14 @@
 import type { BeadColor } from '../config/palette';
 
+export type CellSpec =
+  | { kind: 'bead'; colorId: BeadColor; frozen?: boolean }
+  | { kind: 'crate' };
+
 export interface Bead {
   id: number;
-  colorId: BeadColor;
+  kind: 'bead' | 'crate';
+  colorId: BeadColor | null;
+  frozen: boolean;
   col: number;
   row: number; // row = 0 is the bottom row directly above the rail
   visualY: number; // animated row coordinate (smoothly drops to `row`)
@@ -53,7 +59,8 @@ export interface LevelConfig {
   cols: number;
   rows: number;
   slotCount: number;
-  grid: Array<Array<BeadColor | null>>; // [col][row], row 0 = bottom
+  featureTag?: string;
+  grid: Array<Array<CellSpec | null>>; // [col][row], row 0 = bottom
 }
 
 export type GameStatus = 'playing' | 'paused' | 'won' | 'lost';
@@ -68,6 +75,7 @@ export interface GameSnapshot {
   levelId: number;
   totalLevels: number;
   levelName: string;
+  featureTag?: string;
   score: number;
   status: GameStatus;
   remainingBeads: number;

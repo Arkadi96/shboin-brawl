@@ -22,6 +22,7 @@ export interface LayoutMetrics {
   railRight: number;
   slotRects: Rect[];
   queueRects: Rect[];
+  queueTrackRect: Rect;
 }
 
 export interface RenderState {
@@ -108,7 +109,7 @@ export class Renderer {
       });
     }
 
-    // 5. Next 3 Upcoming Colors Queue (~15% height)
+    // 5. Next 3 Upcoming Colors (3-Ball Zuma Rolling Track)
     const queueTop = slotsTop + slotH + Math.max(16, Math.round(height * 0.025));
     const queueCount = 3;
     const qSize = Math.min(slotW - 4, Math.max(54, Math.round(height * 0.092)));
@@ -123,6 +124,13 @@ export class Renderer {
         h: qSize,
       });
     }
+    const queueTrackW = qSize * queueCount + qGap * (queueCount - 1) + 28;
+    const queueTrackRect: Rect = {
+      x: Math.round((width - queueTrackW) / 2),
+      y: queueTop + Math.round(qSize * 0.08),
+      w: queueTrackW,
+      h: Math.round(qSize * 0.84),
+    };
 
     return {
       width,
@@ -138,6 +146,7 @@ export class Renderer {
       railRight,
       slotRects,
       queueRects,
+      queueTrackRect,
     };
   }
 
@@ -298,20 +307,28 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // Draw beads
+    // Draw beads & obstacles
     const radius = Math.max(2.5, layout.cellSize * 0.41);
     for (let c = 0; c < state.cols; c++) {
       for (let r = 0; r < state.rows; r++) {
         const bead = state.grid[c][r];
         if (!bead) continue;
         const pos = this.getCellCenter(layout, c, bead.visualY, state.rows);
+        if (bead.kind === 'crate') {
+          this.drawWoodenCrate(ctx, pos.x, pos.y, layout.cellSize * 0.84);
+          continue;
+        }
+
         // Subtle shadow
         ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
         ctx.beginPath();
         ctx.arc(pos.x + 1, pos.y + 2, radius, 0, Math.PI * 2);
         ctx.fill();
 
-        this.drawGlossyBead(ctx, pos.x, pos.y, radius, bead.colorId);
+        this.drawGlossyBead(ctx, pos.x, pos.y, radius, bead.colorId ?? 'red');
+        if (bead.frozen) {
+          this.drawIceShell(ctx, pos.x, pos.y, radius);
+        }
       }
     }
 
@@ -497,43 +514,155 @@ export class Renderer {
     }
   }
 
+  private drawWoodenCrate(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    size: number
+  ): void {
+    const half = size / 2;
+    ctx.save();
+    ctx.fillStyle = '#B87D4B';
+    ctx.strokeStyle = '#6E4422';
+    ctx.lineWidth = Math.max(1, size * 0.1);
+    ctx.beginPath();
+    ctx.roundRect(cx - half, cy - half, size, size, Math.max(2, size * 0.16));
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner X cross-brace
+    const pad = size * 0.22;
+    ctx.strokeStyle = '#8C582D';
+    ctx.lineWidth = Math.max(0.8, size * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(cx - half + pad, cy - half + pad);
+    ctx.lineTo(cx + half - pad, cy + half - pad);
+    ctx.moveTo(cx + half - pad, cy - half + pad);
+    ctx.lineTo(cx - half + pad, cy + half - pad);
+    ctx.stroke();
+
+    // Top plank highlight
+    ctx.fillStyle = 'rgba(255, 240, 210, 0.28)';
+    ctx.fillRect(cx - half + pad * 0.5, cy - half + 1.5, size - pad, Math.max(1.5, size * 0.12));
+    ctx.restore();
+  }
+
+  private drawIceShell(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    radius: number
+  ): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.52)';
+    ctx.strokeStyle = '#E0F2FE';
+    ctx.lineWidth = Math.max(0.8, radius * 0.16);
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 1.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Diagonal frost glint lines
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = Math.max(0.7, radius * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(cx - radius * 0.45, cy + radius * 0.15);
+    ctx.lineTo(cx + radius * 0.15, cy - radius * 0.45);
+    ctx.moveTo(cx - radius * 0.1, cy + radius * 0.48);
+    ctx.lineTo(cx + radius * 0.48, cy - radius * 0.1);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private renderQueue(ctx: CanvasRenderingContext2D, layout: LayoutMetrics, state: RenderState): void {
     const hasFreeSlot = state.activeSlots.some((s) => s === null);
     const visibleCount = Math.min(layout.queueRects.length, state.queue.length);
+    const tr = layout.queueTrackRect;
+    const trackCy = tr.y + tr.h / 2;
+    const firstR = layout.queueRects[0];
+    const mouthX = firstR ? firstR.x + firstR.w / 2 : tr.x + 28;
 
-    // Draw garage frames
-    for (let i = 0; i < layout.queueRects.length; i++) {
-      const r = layout.queueRects[i];
-      ctx.save();
-      ctx.fillStyle = 'rgba(20, 34, 48, 0.55)';
-      ctx.strokeStyle =
-        hasFreeSlot && i < visibleCount ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = hasFreeSlot && i < visibleCount ? 1.8 : 1.5;
+    ctx.save();
+    // Curved feed-chute pointing upward from the front-most ball toward Active Slots
+    if (firstR) {
+      ctx.strokeStyle = '#3D556E';
+      ctx.lineWidth = 18;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.roundRect(r.x, r.y, r.w, r.h, 12);
-      ctx.fill();
+      ctx.moveTo(mouthX + 16, trackCy);
+      ctx.quadraticCurveTo(mouthX, trackCy, mouthX, tr.y - 10);
       ctx.stroke();
-      ctx.restore();
+
+      ctx.strokeStyle = '#162433';
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(mouthX + 16, trackCy);
+      ctx.quadraticCurveTo(mouthX, trackCy, mouthX, tr.y - 10);
+      ctx.stroke();
     }
 
-    // Clip and draw magnets sliding left on queue shift
+    // Recessed Zuma groove bar
+    ctx.fillStyle = '#162433';
+    ctx.strokeStyle = hasFreeSlot ? '#567594' : '#3D556E';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(tr.x, tr.y, tr.w, tr.h, Math.round(tr.h / 2));
+    ctx.fill();
+    ctx.stroke();
+
+    // Directional chevrons showing right -> left flow
+    ctx.fillStyle = 'rgba(159, 179, 200, 0.25)';
+    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let cx = tr.x + 24; cx < tr.x + tr.w - 16; cx += 26) {
+      ctx.fillText('◂', cx, trackCy + 0.5);
+    }
+    ctx.restore();
+
+    // Clip and draw the 3 Zuma spheres rolling left when one color is removed
     if (visibleCount > 0 && layout.queueRects.length > 0) {
-      const firstR = layout.queueRects[0];
-      const lastR = layout.queueRects[layout.queueRects.length - 1];
       ctx.save();
       ctx.beginPath();
-      ctx.rect(firstR.x - 4, firstR.y - 4, lastR.x + lastR.w - firstR.x + 8, firstR.h + 8);
+      ctx.roundRect(tr.x + 2, tr.y - 8, tr.w - 4, tr.h + 16, Math.round(tr.h / 2));
       ctx.clip();
 
       if (!hasFreeSlot) ctx.globalAlpha = 0.6;
+      const rollAngle = -state.queueShiftAnim * Math.PI * 1.4;
       for (let i = 0; i < visibleCount; i++) {
         const r = layout.queueRects[i];
         const mag = state.queue[i];
         const shiftX = state.queueShiftAnim * (r.w + 14);
         const cx = r.x + r.w / 2 + shiftX;
-        const cy = r.y + r.h / 2;
+        const cy = trackCy;
+        const ballR = r.w * 0.4;
 
-        this.drawHorseshoeMagnet(ctx, cx, cy, r.w * 0.31, mag.colorId, 0, 1, false);
+        // Soft marble shadow inside track
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        ctx.beginPath();
+        ctx.arc(cx + 1.5, cy + 3, ballR, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (i === 0 && hasFreeSlot) {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, ballR + 3, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        this.drawGlossyBead(ctx, cx, cy, ballR, mag.colorId);
+
+        // Rotating Zuma-style marble band to show rolling motion
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rollAngle);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, ballR * 0.56, -0.5, 0.9);
+        ctx.stroke();
+        ctx.restore();
       }
       ctx.restore();
     }

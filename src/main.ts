@@ -20,20 +20,31 @@ function renderOverlay(snap: GameSnapshot): void {
       overlayRoot.innerHTML = '';
       return;
     }
+    const curIdx = snap.levelId - 1;
     overlayRoot.innerHTML = `
       <div id="dev-bar" class="dev-bar">
-        ${LEVELS.map(
-          (lvl, i) =>
-            `<button class="dev-btn ${lvl.id === snap.levelId ? 'active' : ''}" data-dev-lvl="${i}">L${lvl.id}</button>`
-        ).join('')}
+        <button class="dev-btn" data-dev-action="prev">◀</button>
+        <select class="dev-select" data-dev-action="select">
+          ${LEVELS.map(
+            (lvl, i) =>
+              `<option value="${i}" ${lvl.id === snap.levelId ? 'selected' : ''}>L${lvl.id}: ${lvl.name}</option>`
+          ).join('')}
+        </select>
+        <button class="dev-btn" data-dev-action="next">▶</button>
         <button class="dev-btn" data-dev-action="reset">Reset</button>
       </div>
     `;
-    overlayRoot.querySelectorAll<HTMLElement>('[data-dev-lvl]').forEach((el) => {
-      el.addEventListener('click', () => {
-        game.loadLevel(Number(el.dataset.devLvl));
-      });
+    overlayRoot.querySelector('[data-dev-action="prev"]')?.addEventListener('click', () => {
+      game.loadLevel(curIdx - 1);
     });
+    overlayRoot.querySelector('[data-dev-action="next"]')?.addEventListener('click', () => {
+      game.loadLevel(curIdx + 1);
+    });
+    overlayRoot
+      .querySelector<HTMLSelectElement>('[data-dev-action="select"]')
+      ?.addEventListener('change', (e) => {
+        game.loadLevel(Number((e.target as HTMLSelectElement).value));
+      });
     overlayRoot.querySelector('[data-dev-action="reset"]')?.addEventListener('click', () => {
       game.retryLevel();
     });
@@ -41,16 +52,21 @@ function renderOverlay(snap: GameSnapshot): void {
   }
 
   if (snap.status === 'paused') {
+    const curIdx = snap.levelId - 1;
     overlayRoot.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-card">
           <h1>Paused</h1>
-          <p>Level ${snap.levelId}: ${snap.levelName}</p>
+          <p>Level ${snap.levelId}/${snap.totalLevels}: ${snap.levelName}${snap.featureTag ? ` • ${snap.featureTag}` : ''}</p>
           <div class="level-row">
-            ${LEVELS.map(
-              (lvl, i) =>
-                `<button class="btn ${lvl.id === snap.levelId ? 'primary' : ''}" data-lvl="${i}">Lv.${lvl.id}</button>`
-            ).join('')}
+            <button class="btn" data-action="prev-lvl">◀</button>
+            <select class="level-select" data-action="select-lvl">
+              ${LEVELS.map(
+                (lvl, i) =>
+                  `<option value="${i}" ${lvl.id === snap.levelId ? 'selected' : ''}>Lv.${lvl.id} — ${lvl.name}</option>`
+              ).join('')}
+            </select>
+            <button class="btn" data-action="next-lvl">▶</button>
           </div>
           <div class="modal-actions">
             <button class="btn primary" data-action="resume">Resume</button>
@@ -74,11 +90,17 @@ function renderOverlay(snap: GameSnapshot): void {
     overlayRoot.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
       game.retryLevel();
     });
-    overlayRoot.querySelectorAll<HTMLElement>('[data-lvl]').forEach((el) => {
-      el.addEventListener('click', () => {
-        game.loadLevel(Number(el.dataset.lvl));
-      });
+    overlayRoot.querySelector('[data-action="prev-lvl"]')?.addEventListener('click', () => {
+      game.loadLevel(curIdx - 1);
     });
+    overlayRoot.querySelector('[data-action="next-lvl"]')?.addEventListener('click', () => {
+      game.loadLevel(curIdx + 1);
+    });
+    overlayRoot
+      .querySelector<HTMLSelectElement>('[data-action="select-lvl"]')
+      ?.addEventListener('change', (e) => {
+        game.loadLevel(Number((e.target as HTMLSelectElement).value));
+      });
     return;
   }
 
