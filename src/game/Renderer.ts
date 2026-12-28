@@ -22,7 +22,6 @@ export interface LayoutMetrics {
   railRight: number;
   slotRects: Rect[];
   queueRects: Rect[];
-  queueTrackRect: Rect;
 }
 
 export interface RenderState {
@@ -109,7 +108,7 @@ export class Renderer {
       });
     }
 
-    // 5. Next 3 Upcoming Colors (3-Ball Zuma Rolling Track)
+    // 5. Next 3 Upcoming Magnets (Old-Style 3-Slot Garage)
     const queueTop = slotsTop + slotH + Math.max(16, Math.round(height * 0.025));
     const queueCount = 3;
     const qSize = Math.min(slotW - 4, Math.max(54, Math.round(height * 0.092)));
@@ -124,13 +123,6 @@ export class Renderer {
         h: qSize,
       });
     }
-    const queueTrackW = qSize * queueCount + qGap * (queueCount - 1) + 28;
-    const queueTrackRect: Rect = {
-      x: Math.round((width - queueTrackW) / 2),
-      y: queueTop + Math.round(qSize * 0.08),
-      w: queueTrackW,
-      h: Math.round(qSize * 0.84),
-    };
 
     return {
       width,
@@ -146,7 +138,6 @@ export class Renderer {
       railRight,
       slotRects,
       queueRects,
-      queueTrackRect,
     };
   }
 
@@ -409,8 +400,9 @@ export class Renderer {
         pos.y,
         24 * scale,
         m.colorId,
-        state.collectedByColor[m.colorId],
-        state.totalsByColor[m.colorId],
+        `${m.currentCount}/${m.maxCapacity}`,
+        m.currentCount,
+        m.maxCapacity,
         m.flashMs > 0
       );
     }
@@ -428,8 +420,9 @@ export class Renderer {
         pos.y - p * 75,
         24 * scale,
         cm.colorId,
-        state.collectedByColor[cm.colorId],
-        state.totalsByColor[cm.colorId],
+        `${cm.currentCount}/${cm.maxCapacity}`,
+        cm.currentCount,
+        cm.maxCapacity,
         cm.flashMs > 0
       );
       ctx.restore();
@@ -485,15 +478,16 @@ export class Renderer {
             cy,
             Math.min(r.w, r.h) * 0.28,
             mag.colorId,
-            state.collectedByColor[mag.colorId],
-            state.totalsByColor[mag.colorId],
+            `${mag.currentCount}/${mag.maxCapacity}`,
+            mag.currentCount,
+            mag.maxCapacity,
             false
           );
           ctx.restore();
           ctx.fillStyle = BEAD_COLORS[mag.colorId].light;
           ctx.font = '800 9px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('SWEEPING', cx, r.y + r.h - 7);
+          ctx.fillText(`SWEEPING: ${mag.currentCount}/${mag.maxCapacity}`, cx, r.y + r.h - 7);
         } else {
           this.drawHorseshoeMagnet(
             ctx,
@@ -501,14 +495,19 @@ export class Renderer {
             cy,
             Math.min(r.w, r.h) * 0.3,
             mag.colorId,
-            state.collectedByColor[mag.colorId],
-            state.totalsByColor[mag.colorId],
+            `${mag.currentCount}/${mag.maxCapacity}`,
+            mag.currentCount,
+            mag.maxCapacity,
             mag.flashMs > 0
           );
           ctx.fillStyle = isParkedReady ? '#fde047' : '#9FB3C8';
           ctx.font = '800 9px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(isParkedReady ? 'TAP TO SWEEP' : 'WAITING', cx, r.y + r.h - 7);
+          ctx.fillText(
+            isParkedReady ? 'TAP TO SWEEP' : `PARKED ${mag.currentCount}/${mag.maxCapacity}`,
+            cx,
+            r.y + r.h - 7
+          );
         }
       }
     }
@@ -577,92 +576,50 @@ export class Renderer {
   private renderQueue(ctx: CanvasRenderingContext2D, layout: LayoutMetrics, state: RenderState): void {
     const hasFreeSlot = state.activeSlots.some((s) => s === null);
     const visibleCount = Math.min(layout.queueRects.length, state.queue.length);
-    const tr = layout.queueTrackRect;
-    const trackCy = tr.y + tr.h / 2;
-    const firstR = layout.queueRects[0];
-    const mouthX = firstR ? firstR.x + firstR.w / 2 : tr.x + 28;
 
-    ctx.save();
-    // Curved feed-chute pointing upward from the front-most ball toward Active Slots
-    if (firstR) {
-      ctx.strokeStyle = '#3D556E';
-      ctx.lineWidth = 18;
-      ctx.lineCap = 'round';
+    // Draw 3 old-style rounded-square garage frames
+    for (let i = 0; i < layout.queueRects.length; i++) {
+      const r = layout.queueRects[i];
+      ctx.save();
+      ctx.fillStyle = 'rgba(20, 34, 48, 0.55)';
+      ctx.strokeStyle =
+        hasFreeSlot && i < visibleCount ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = hasFreeSlot && i < visibleCount ? 1.8 : 1.5;
       ctx.beginPath();
-      ctx.moveTo(mouthX + 16, trackCy);
-      ctx.quadraticCurveTo(mouthX, trackCy, mouthX, tr.y - 10);
+      ctx.roundRect(r.x, r.y, r.w, r.h, 12);
+      ctx.fill();
       ctx.stroke();
-
-      ctx.strokeStyle = '#162433';
-      ctx.lineWidth = 12;
-      ctx.beginPath();
-      ctx.moveTo(mouthX + 16, trackCy);
-      ctx.quadraticCurveTo(mouthX, trackCy, mouthX, tr.y - 10);
-      ctx.stroke();
+      ctx.restore();
     }
 
-    // Recessed Zuma groove bar
-    ctx.fillStyle = '#162433';
-    ctx.strokeStyle = hasFreeSlot ? '#567594' : '#3D556E';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(tr.x, tr.y, tr.w, tr.h, Math.round(tr.h / 2));
-    ctx.fill();
-    ctx.stroke();
-
-    // Directional chevrons showing right -> left flow
-    ctx.fillStyle = 'rgba(159, 179, 200, 0.25)';
-    ctx.font = '800 12px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (let cx = tr.x + 24; cx < tr.x + tr.w - 16; cx += 26) {
-      ctx.fillText('◂', cx, trackCy + 0.5);
-    }
-    ctx.restore();
-
-    // Clip and draw the 3 Zuma spheres rolling left when one color is removed
+    // Clip and draw 3 horseshoe magnets sliding left on shift
     if (visibleCount > 0 && layout.queueRects.length > 0) {
+      const firstR = layout.queueRects[0];
+      const lastR = layout.queueRects[layout.queueRects.length - 1];
       ctx.save();
       ctx.beginPath();
-      ctx.roundRect(tr.x + 2, tr.y - 8, tr.w - 4, tr.h + 16, Math.round(tr.h / 2));
+      ctx.rect(firstR.x - 4, firstR.y - 4, lastR.x + lastR.w - firstR.x + 8, firstR.h + 8);
       ctx.clip();
 
       if (!hasFreeSlot) ctx.globalAlpha = 0.6;
-      const rollAngle = -state.queueShiftAnim * Math.PI * 1.4;
       for (let i = 0; i < visibleCount; i++) {
         const r = layout.queueRects[i];
         const mag = state.queue[i];
         const shiftX = state.queueShiftAnim * (r.w + 14);
         const cx = r.x + r.w / 2 + shiftX;
-        const cy = trackCy;
-        const ballR = r.w * 0.4;
+        const cy = r.y + r.h / 2;
 
-        // Soft marble shadow inside track
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-        ctx.beginPath();
-        ctx.arc(cx + 1.5, cy + 3, ballR, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (i === 0 && hasFreeSlot) {
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.arc(cx, cy, ballR + 3, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-
-        this.drawGlossyBead(ctx, cx, cy, ballR, mag.colorId);
-
-        // Rotating Zuma-style marble band to show rolling motion
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(rollAngle);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.arc(0, 0, ballR * 0.56, -0.5, 0.9);
-        ctx.stroke();
-        ctx.restore();
+        this.drawHorseshoeMagnet(
+          ctx,
+          cx,
+          cy,
+          r.w * 0.31,
+          mag.colorId,
+          `${mag.maxCapacity}`,
+          0,
+          mag.maxCapacity,
+          false
+        );
       }
       ctx.restore();
     }
@@ -755,8 +712,9 @@ export class Renderer {
     cy: number,
     size: number,
     colorId: BeadColor,
-    collectedCount: number,
-    totalCount: number,
+    label: string,
+    currentCount: number,
+    maxCapacity: number,
     flashWhite: boolean
   ): void {
     const c = BEAD_COLORS[colorId];
@@ -782,8 +740,8 @@ export class Renderer {
     ctx.fill();
 
     // Collected mini-beads piled inside the U-cradle
-    if (collectedCount > 0) {
-      const ratio = Math.min(1, collectedCount / Math.max(1, totalCount));
+    if (currentCount > 0) {
+      const ratio = Math.min(1, currentCount / Math.max(1, maxCapacity));
       const dots = Math.max(1, Math.round(ratio * 5));
       for (let i = 0; i < dots; i++) {
         const dx = (i - (dots - 1) / 2) * (size * 0.22);
@@ -831,6 +789,23 @@ export class Renderer {
     ctx.arc(-midR, -armH * 0.35, 1.8, 0, Math.PI * 2);
     ctx.arc(midR, -armH * 0.35, 1.8, 0, Math.PI * 2);
     ctx.fill();
+
+    // Recessed capacity badge at bottom center
+    const badgeW = Math.max(size * 1.15, label.length * 6.8 + 8);
+    const badgeH = Math.max(14, size * 0.56);
+    ctx.fillStyle = 'rgba(18, 30, 44, 0.9)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-badgeW / 2, size * 0.32, badgeW, badgeH, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${Math.max(9, Math.round(size * 0.38))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 0, size * 0.32 + badgeH / 2 + 0.5);
 
     ctx.restore();
   }

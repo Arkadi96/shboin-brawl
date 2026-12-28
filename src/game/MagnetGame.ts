@@ -237,8 +237,29 @@ export class MagnetGame {
     });
   }
 
-  private getRemainingBeadCountForColor(color: BeadColor): number {
-    return Math.max(0, this.totalsByColor[color] - this.collectedByColor[color]);
+  private consolidateEndGameQueue(): void {
+    const remainingColors = new Set<BeadColor>();
+    for (let c = 0; c < this.level.cols; c++) {
+      for (let r = 0; r < this.level.rows; r++) {
+        const b = this.grid[c][r];
+        if (b && b.kind === 'bead' && b.colorId) remainingColors.add(b.colorId);
+      }
+    }
+    const freeSlots = this.activeSlots.filter((s) => s === null).length;
+    if (remainingColors.size > 2 || freeSlots < remainingColors.size) return;
+
+    const firstByColor = new Map<BeadColor, MagnetData>();
+    for (let i = 0; i < this.queue.length; i++) {
+      const qm = this.queue[i];
+      const existing = firstByColor.get(qm.colorId);
+      if (existing) {
+        existing.maxCapacity += qm.maxCapacity;
+        this.queue.splice(i, 1);
+        i--;
+      } else {
+        firstByColor.set(qm.colorId, qm);
+      }
+    }
   }
 
   private tryDeployFromQueue(queueIndex: number): void {
@@ -259,6 +280,7 @@ export class MagnetGame {
       // Stage in free slot without interrupting the active rail magnet
       mag.state = 'parked';
     }
+    this.consolidateEndGameQueue();
     this.emitSnapshot();
   }
 
@@ -357,25 +379,25 @@ export class MagnetGame {
         if (!this.visitedCols.has(c)) {
           this.visitedCols.add(c);
           this.processColumnAtMagnet(m, c, false);
-          if (this.getRemainingBeadCountForColor(m.colorId) <= 0) break;
+          if (m.currentCount >= m.maxCapacity) break;
         }
       }
 
       // Chaotic early ejection: pull matching exposed beads 1..4 columns ahead
-      if (this.getRemainingBeadCountForColor(m.colorId) > 0) {
+      if (m.currentCount < m.maxCapacity) {
         for (let ahead = 1; ahead <= 4; ahead++) {
           const lookCol = stepEnd + m.direction * ahead;
           if (lookCol < 0 || lookCol >= this.level.cols) break;
           if (!this.visitedCols.has(lookCol) && Math.random() < 0.28) {
             this.visitedCols.add(lookCol);
             this.processColumnAtMagnet(m, lookCol, true);
-            if (this.getRemainingBeadCountForColor(m.colorId) <= 0) break;
+            if (m.currentCount >= m.maxCapacity) break;
           }
         }
       }
 
-      // Magnet completes when 0 beads of its color remain on the board
-      if (this.getRemainingBeadCountForColor(m.colorId) <= 0) {
+      // Magnet completes when it reaches its capacity
+      if (m.currentCount >= m.maxCapacity) {
         this.completeMagnet(m);
       } else if (
         (m.direction === 1 && m.railCol >= this.level.cols - 1) ||
@@ -441,6 +463,7 @@ export class MagnetGame {
   }
 
   private processColumnAtMagnet(m: MagnetData, col: number, isEarlyEject = false): void {
+    if (m.currentCount >= m.maxCapacity) return;
     const targetBead = this.getLowestBeadInColumn(col);
     if (!targetBead || targetBead.kind !== 'bead' || targetBead.colorId !== m.colorId) return;
 
@@ -463,6 +486,7 @@ export class MagnetGame {
 
     // Pop lowest remaining bead in this column without collapsing column individually
     this.grid[col][targetBead.row] = null;
+    m.currentCount += 1;
     this.pulledThisPass += 1;
     this.collectedByColor[m.colorId] += 1;
     this.score += 10 + this.pulledThisPass * 2;
@@ -513,7 +537,7 @@ export class MagnetGame {
   }
 
   private evaluateEndOfPass(m: MagnetData): void {
-    if (this.getRemainingBeadCountForColor(m.colorId) <= 0) {
+    if (m.currentCount >= m.maxCapacity) {
       this.completeMagnet(m);
       return;
     }
@@ -542,7 +566,8 @@ export class MagnetGame {
     this.completingMagnets.push(m);
     this.sound.playComplete();
 
-    // Auto-wake a parked magnet if its color is now exposed
+    // Consolidate end-game queue and auto-wake any parked magnet whose color is exposed
+    this.consolidateEndGameQueue();
     this.wakeParkedMagnetIfPossible();
     this.emitSnapshot();
   }

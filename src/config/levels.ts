@@ -692,11 +692,28 @@ export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
       bp.enableCrates
     );
   }
+  let totalBeads = 0;
+  const seenColors = new Set<BeadColor>();
+  for (let c = 0; c < bp.cols; c++) {
+    for (let r = 0; r < bp.rows; r++) {
+      const cell = grid[c][r];
+      if (cell && cell.kind === 'bead') {
+        totalBeads++;
+        seenColors.add(cell.colorId);
+      }
+    }
+  }
+  const splitSize = Math.max(
+    12,
+    Math.min(34, Math.round(totalBeads / (Math.max(1, seenColors.size) * 1.9)))
+  );
+
   return {
     id,
     name: bp.name,
     cols: bp.cols,
     rows: bp.rows,
+    splitSize,
     slotCount: bp.slotCount,
     featureTag: bp.featureTag,
     grid,
@@ -704,8 +721,8 @@ export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
 });
 
 /**
- * Generates 1 magnet per active color (no capacity limit) ordered by bottom-up
- * simulation (including frozen beads and crate shattering) so the level is solvable.
+ * Splits each color into limited-capacity magnets with dynamic end-game full
+ * capacities (when <=2 unallocated colors remain) and bottom-up solvability.
  */
 export function generateExactMagnetQueue(level: LevelConfig): {
   queue: MagnetData[];
@@ -722,28 +739,25 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     }
   }
 
-  const remainingColors = COLOR_ORDER.filter((c) => totalsByColor[c] > 0);
+  const remainingByColor: Record<BeadColor, number> = { ...totalsByColor };
   const simGrid: Array<Array<CellSpec | null>> = level.grid.map((col) =>
     col.map((cell) => (cell ? { ...cell } : null))
   );
-  const simParked: BeadColor[] = [];
+  const simParked: Array<{ color: BeadColor; remaining: number }> = [];
+
+  const defaultCap = (rem: number): number => {
+    let cap = Math.min(rem, level.splitSize);
+    if (rem > level.splitSize && rem - level.splitSize < 6) {
+      cap = Math.ceil(rem / 2);
+    }
+    return cap;
+  };
 
   const getSimLowestRow = (g: Array<Array<CellSpec | null>>, col: number): number => {
     for (let r = 0; r < level.rows; r++) {
       if (g[col][r] !== null) return r;
     }
     return -1;
-  };
-
-  const countRemainingInGrid = (g: Array<Array<CellSpec | null>>, color: BeadColor): number => {
-    let count = 0;
-    for (let c = 0; c < level.cols; c++) {
-      for (let r = 0; r < level.rows; r++) {
-        const cell = g[c][r];
-        if (cell && cell.kind === 'bead' && cell.colorId === color) count += 1;
-      }
-    }
-    return count;
   };
 
   const shatterAdjacentCrates = (
@@ -768,14 +782,15 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     }
   };
 
-  const applySweepUnlimited = (
+  const applySweepLimited = (
     g: Array<Array<CellSpec | null>>,
-    color: BeadColor
+    color: BeadColor,
+    cap: number
   ): number => {
-    let progress = 0;
-    while (true) {
+    let pulled = 0;
+    while (pulled < cap) {
       let passProgress = 0;
-      for (let c = 0; c < level.cols; c++) {
+      for (let c = 0; c < level.cols && pulled < cap; c++) {
         const r = getSimLowestRow(g, c);
         if (r === -1) continue;
         const cell = g[c][r];
@@ -783,18 +798,22 @@ export function generateExactMagnetQueue(level: LevelConfig): {
           if (cell.frozen) {
             cell.frozen = false;
             passProgress += 1;
-            progress += 1;
           } else {
             g[c][r] = null;
             shatterAdjacentCrates(g, c, r);
+            pulled += 1;
             passProgress += 1;
-            progress += 1;
           }
         }
       }
       if (passProgress === 0) break;
     }
-    return progress;
+    return pulled;
+  };
+
+  const dryRunPull = (color: BeadColor, cap: number): number => {
+    const clone = simGrid.map((col) => col.map((cell) => (cell ? { ...cell } : null)));
+    return applySweepLimited(clone, color, cap);
   };
 
   const drainParked = (): void => {
@@ -802,12 +821,14 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     while (changed) {
       changed = false;
       for (let i = simParked.length - 1; i >= 0; i--) {
-        const pc = simParked[i];
-        const prog = applySweepUnlimited(simGrid, pc);
-        if (prog > 0) changed = true;
-        if (countRemainingInGrid(simGrid, pc) === 0) {
-          simParked.splice(i, 1);
+        const pm = simParked[i];
+        const pulled = applySweepLimited(simGrid, pm.color, pm.remaining);
+        if (pulled > 0) {
+          pm.remaining -= pulled;
           changed = true;
+          if (pm.remaining <= 0) {
+            simParked.splice(i, 1);
+          }
         }
       }
     }
@@ -816,26 +837,62 @@ export function generateExactMagnetQueue(level: LevelConfig): {
   const queue: MagnetData[] = [];
   let nextId = 1;
 
-  while (remainingColors.length > 0) {
-    let bestIdx = 0;
-    let bestScore = -1;
+  while (true) {
+    const unallocatedColors = COLOR_ORDER.filter((c) => remainingByColor[c] > 0);
+    if (unallocatedColors.length === 0) break;
 
-    for (let i = 0; i < remainingColors.length; i++) {
-      const color = remainingColors[i];
-      const clone = simGrid.map((col) => col.map((cell) => (cell ? { ...cell } : null)));
-      const prog = applySweepUnlimited(clone, color);
-      const clearsAll = countRemainingInGrid(clone, color) === 0;
-      const score = (clearsAll ? 10000 : 0) + prog;
-      if (score > bestScore) {
-        bestScore = score;
-        bestIdx = i;
+    const isEndGame = unallocatedColors.length <= 2;
+    let bestColor: BeadColor | null = null;
+    let bestCap = 0;
+    let bestCompletes = false;
+    let bestPulled = -1;
+
+    for (const color of unallocatedColors) {
+      const stdCap = isEndGame ? remainingByColor[color] : defaultCap(remainingByColor[color]);
+      const pulled = dryRunPull(color, stdCap);
+      const completes = pulled >= stdCap;
+
+      if (
+        bestColor === null ||
+        (completes && !bestCompletes) ||
+        (completes === bestCompletes && pulled > bestPulled)
+      ) {
+        bestColor = color;
+        bestCap = stdCap;
+        bestCompletes = completes;
+        bestPulled = pulled;
       }
     }
 
-    const [bestColor] = remainingColors.splice(bestIdx, 1);
+    // Slot-deadlock guard: if only 1 slot remains and no standard chunk completes,
+    // size this magnet to the largest reachable exposed amount so it completes immediately.
+    if (!bestCompletes && simParked.length >= level.slotCount - 1) {
+      let guardColor: BeadColor | null = null;
+      let guardReachable = 0;
+      for (const color of unallocatedColors) {
+        const maxTry = isEndGame
+          ? remainingByColor[color]
+          : Math.min(remainingByColor[color], level.splitSize);
+        const reachable = dryRunPull(color, maxTry);
+        if (reachable > guardReachable) {
+          guardColor = color;
+          guardReachable = reachable;
+        }
+      }
+      if (guardColor !== null && guardReachable > 0) {
+        bestColor = guardColor;
+        bestCap = guardReachable;
+      }
+    }
+
+    if (bestColor === null) break;
+
+    remainingByColor[bestColor] -= bestCap;
     queue.push({
       id: nextId++,
       colorId: bestColor,
+      maxCapacity: bestCap,
+      currentCount: 0,
       state: 'queued',
       slotIndex: null,
       railCol: 0,
@@ -845,9 +902,9 @@ export function generateExactMagnetQueue(level: LevelConfig): {
       completeProgress: 0,
     });
 
-    applySweepUnlimited(simGrid, bestColor);
-    if (countRemainingInGrid(simGrid, bestColor) > 0) {
-      simParked.push(bestColor);
+    const actual = applySweepLimited(simGrid, bestColor, bestCap);
+    if (actual < bestCap) {
+      simParked.push({ color: bestColor, remaining: bestCap - actual });
     }
     drainParked();
   }
