@@ -30,11 +30,26 @@ export class MagnetGame {
   private flyingBeads: FlyingBead[] = [];
   private sparkles: Sparkle[] = [];
 
-  private totalsByColor: Record<BeadColor, number> = { red: 0, blue: 0, yellow: 0, teal: 0 };
-  private collectedByColor: Record<BeadColor, number> = { red: 0, blue: 0, yellow: 0, teal: 0 };
+  private totalsByColor: Record<BeadColor, number> = {
+    red: 0,
+    blue: 0,
+    yellow: 0,
+    teal: 0,
+    purple: 0,
+    green: 0,
+  };
+  private collectedByColor: Record<BeadColor, number> = {
+    red: 0,
+    blue: 0,
+    yellow: 0,
+    teal: 0,
+    purple: 0,
+    green: 0,
+  };
 
   private score = 0;
   private status: GameStatus = 'playing';
+  private devMode = false;
   private pulledThisPass = 0;
   private visitedCols = new Set<number>();
   private pulseTime = 0;
@@ -78,8 +93,6 @@ export class MagnetGame {
             row: r,
             visualY: r,
             vy: 0,
-            delayMs: 0,
-            bounce: 0,
           };
         }
       }
@@ -88,9 +101,16 @@ export class MagnetGame {
     const gen = generateExactMagnetQueue(this.level);
     this.queue = gen.queue;
     this.totalsByColor = gen.totalsByColor;
-    this.collectedByColor = { red: 0, blue: 0, yellow: 0, teal: 0 };
+    this.collectedByColor = {
+      red: 0,
+      blue: 0,
+      yellow: 0,
+      teal: 0,
+      purple: 0,
+      green: 0,
+    };
 
-    this.activeSlots = [null, null, null, null];
+    this.activeSlots = Array<MagnetData | null>(this.level.slotCount).fill(null);
     this.sweepingMagnet = null;
     this.completingMagnets = [];
     this.flyingBeads = [];
@@ -123,6 +143,11 @@ export class MagnetGame {
     this.emitSnapshot();
   }
 
+  public toggleDevMode(): void {
+    this.devMode = !this.devMode;
+    this.emitSnapshot();
+  }
+
   private getRemainingBeadCount(): number {
     let count = 0;
     for (let c = 0; c < this.level.cols; c++) {
@@ -133,13 +158,52 @@ export class MagnetGame {
     return count;
   }
 
+  private getLowestBeadInColumn(col: number): Bead | null {
+    for (let r = 0; r < this.level.rows; r++) {
+      const b = this.grid[col][r];
+      if (b) return b;
+    }
+    return null;
+  }
+
   private getExposedBottomColors(): Set<BeadColor> {
     const set = new Set<BeadColor>();
     for (let c = 0; c < this.level.cols; c++) {
-      const b = this.grid[c][0];
+      const b = this.getLowestBeadInColumn(c);
       if (b) set.add(b.colorId);
     }
     return set;
+  }
+
+  private collapseEmptyBottomRows(): void {
+    while (true) {
+      let bottomEmpty = true;
+      let anyBeadAbove = false;
+      for (let c = 0; c < this.level.cols; c++) {
+        if (this.grid[c][0] !== null) {
+          bottomEmpty = false;
+          break;
+        }
+        for (let r = 1; r < this.level.rows; r++) {
+          if (this.grid[c][r] !== null) {
+            anyBeadAbove = true;
+            break;
+          }
+        }
+      }
+      if (!bottomEmpty || !anyBeadAbove) break;
+
+      for (let c = 0; c < this.level.cols; c++) {
+        for (let r = 0; r < this.level.rows - 1; r++) {
+          const above = this.grid[c][r + 1];
+          this.grid[c][r] = above;
+          if (above) {
+            above.row = r;
+          }
+        }
+        this.grid[c][this.level.rows - 1] = null;
+      }
+    }
   }
 
   private bindInput(): void {
@@ -154,6 +218,11 @@ export class MagnetGame {
 
       if (hitRect(x, y, this.layout.pauseRect)) {
         this.setPaused(this.status !== 'paused');
+        return;
+      }
+
+      if (hitRect(x, y, this.layout.devRect)) {
+        this.toggleDevMode();
         return;
       }
 
@@ -213,7 +282,13 @@ export class MagnetGame {
     const h = this.canvas.clientHeight || window.innerHeight;
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
-    this.layout = this.renderer.computeLayout(w, h, this.level.cols, this.level.rows);
+    this.layout = this.renderer.computeLayout(
+      w,
+      h,
+      this.level.cols,
+      this.level.rows,
+      this.level.slotCount
+    );
   };
 
   private loop = (now: number): void => {
@@ -242,6 +317,7 @@ export class MagnetGame {
       collectedByColor: this.collectedByColor,
       exposedBottomColors: this.getExposedBottomColors(),
       pulseTime: this.pulseTime,
+      devMode: this.devMode,
     });
 
     this.rafId = requestAnimationFrame(this.loop);
@@ -251,26 +327,17 @@ export class MagnetGame {
     const dtSec = dtMs / 1000;
     this.pulseTime += dtSec;
 
-    // 1. Update Gravity Drops on Grid Beads
+    // 1. Update Gravity Drops on Grid Beads (whole-row drops, no wobble)
     for (let c = 0; c < this.level.cols; c++) {
       for (let r = 0; r < this.level.rows; r++) {
         const b = this.grid[c][r];
         if (!b) continue;
-        if (b.delayMs > 0) {
-          b.delayMs = Math.max(0, b.delayMs - dtMs);
-          continue;
-        }
         if (b.visualY > b.row) {
-          b.vy += 38 * dtSec;
+          b.vy += 45 * dtSec;
           b.visualY = Math.max(b.row, b.visualY - b.vy * dtSec);
           if (b.visualY === b.row) {
             b.vy = 0;
-            b.bounce = 0.14;
           }
-        } else if (b.bounce > 0) {
-          b.bounce = Math.max(0, b.bounce - dtSec * 1.4);
-          b.visualY = b.row + Math.sin(b.bounce * Math.PI * 6) * b.bounce * 0.6;
-          if (b.bounce === 0) b.visualY = b.row;
         }
       }
     }
@@ -280,16 +347,31 @@ export class MagnetGame {
       const m = this.sweepingMagnet;
       if (m.recoil > 0) m.recoil = Math.max(0, m.recoil - dtSec * 7);
 
-      const sweepSpeedColsPerSec = 11.5;
+      const sweepSpeedColsPerSec = Math.max(16, this.level.cols * 1.35);
+      const prevCol = m.railCol;
       m.railCol += m.direction * sweepSpeedColsPerSec * dtSec;
 
-      // Visit columns in order
-      const clampedCol = Math.max(0, Math.min(this.level.cols - 1, Math.round(m.railCol)));
-      if (!this.visitedCols.has(clampedCol)) {
-        const distToCenter = Math.abs(m.railCol - clampedCol);
-        if (distToCenter < 0.45) {
-          this.visitedCols.add(clampedCol);
-          this.processColumnAtMagnet(m, clampedCol);
+      // Visit columns in order without skipping at high speed
+      const stepStart = Math.max(0, Math.min(this.level.cols - 1, Math.round(prevCol)));
+      const stepEnd = Math.max(0, Math.min(this.level.cols - 1, Math.round(m.railCol)));
+      for (let c = stepStart; m.direction === 1 ? c <= stepEnd : c >= stepEnd; c += m.direction) {
+        if (!this.visitedCols.has(c)) {
+          this.visitedCols.add(c);
+          this.processColumnAtMagnet(m, c, false);
+          if (m.currentCount >= m.maxCapacity) break;
+        }
+      }
+
+      // Chaotic early ejection: pull matching exposed beads 1..4 columns ahead
+      if (m.currentCount < m.maxCapacity) {
+        for (let ahead = 1; ahead <= 4; ahead++) {
+          const lookCol = stepEnd + m.direction * ahead;
+          if (lookCol < 0 || lookCol >= this.level.cols) break;
+          if (!this.visitedCols.has(lookCol) && Math.random() < 0.28) {
+            this.visitedCols.add(lookCol);
+            this.processColumnAtMagnet(m, lookCol, true);
+            if (m.currentCount >= m.maxCapacity) break;
+          }
         }
       }
 
@@ -342,13 +424,13 @@ export class MagnetGame {
     }
   }
 
-  private processColumnAtMagnet(m: MagnetData, col: number): void {
-    const bottomBead = this.grid[col][0];
-    if (!bottomBead || bottomBead.colorId !== m.colorId) return;
+  private processColumnAtMagnet(m: MagnetData, col: number, isEarlyEject = false): void {
+    const targetBead = this.getLowestBeadInColumn(col);
+    if (!targetBead || targetBead.colorId !== m.colorId) return;
     if (m.currentCount >= m.maxCapacity) return;
 
-    // Pop bead from Grid[col, 0]
-    this.grid[col][0] = null;
+    // Pop lowest remaining bead in this column without collapsing column individually
+    this.grid[col][targetBead.row] = null;
     m.currentCount += 1;
     this.pulledThisPass += 1;
     this.collectedByColor[m.colorId] += 1;
@@ -357,23 +439,28 @@ export class MagnetGame {
     this.sound.playClink(this.pulledThisPass);
 
     // Spawn curved Bezier flying bead into the horseshoe magnet
-    const start = this.renderer.getCellCenter(this.layout, col, 0, this.level.rows);
+    const start = this.renderer.getCellCenter(
+      this.layout,
+      col,
+      targetBead.visualY,
+      this.level.rows
+    );
     const target = this.renderer.getRailMagnetPos(this.layout, m.railCol);
     this.flyingBeads.push({
-      colorId: bottomBead.colorId,
+      colorId: targetBead.colorId,
       startX: start.x,
       startY: start.y,
-      ctrlX: (start.x + target.x) * 0.5 + m.direction * 18,
-      ctrlY: Math.min(start.y, target.y) - 22,
+      ctrlX: (start.x + target.x) * 0.5 + m.direction * (14 + Math.random() * 14),
+      ctrlY: Math.min(start.y, target.y) - (16 + Math.random() * 20),
       targetX: target.x,
       targetY: target.y - 6,
       t: 0,
-      duration: 0.16,
+      duration: isEarlyEject ? 0.14 + Math.random() * 0.2 : 0.14 + Math.random() * 0.08,
       magnetId: m.id,
     });
 
     // Sparkles
-    const colHex = BEAD_COLORS[bottomBead.colorId].light;
+    const colHex = BEAD_COLORS[targetBead.colorId].light;
     for (let s = 0; s < 5; s++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 35 + Math.random() * 55;
@@ -389,16 +476,8 @@ export class MagnetGame {
       });
     }
 
-    // Shift column above down by 1 with slightly staggered gravity drop
-    for (let r = 0; r < this.level.rows - 1; r++) {
-      const above = this.grid[col][r + 1];
-      this.grid[col][r] = above;
-      if (above) {
-        above.row = r;
-        above.delayMs = r * 12;
-      }
-    }
-    this.grid[col][this.level.rows - 1] = null;
+    // Drop the entire picture by 1 row only if the entire bottom row is now empty
+    this.collapseEmptyBottomRows();
   }
 
   private evaluateEndOfPass(m: MagnetData): void {
@@ -474,11 +553,13 @@ export class MagnetGame {
   private emitSnapshot(): void {
     this.onSnapshot({
       levelId: this.level.id,
+      totalLevels: LEVELS.length,
       levelName: this.level.name,
       score: this.score,
       status: this.status,
       remainingBeads: this.getRemainingBeadCount(),
       muted: this.sound.muted,
+      devMode: this.devMode,
     });
   }
 

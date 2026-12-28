@@ -7,8 +7,6 @@ export interface Bead {
   row: number; // row = 0 is the bottom row directly above the rail
   visualY: number; // animated row coordinate (smoothly drops to `row`)
   vy: number;
-  delayMs: number;
-  bounce: number;
 }
 
 export type MagnetState = 'queued' | 'sweeping' | 'parked' | 'completing';
@@ -57,6 +55,7 @@ export interface LevelConfig {
   cols: number;
   rows: number;
   splitSize: number;
+  slotCount: number;
   grid: Array<Array<BeadColor | null>>; // [col][row], row 0 = bottom
 }
 
@@ -70,9 +69,11 @@ export interface ColorProgress {
 
 export interface GameSnapshot {
   levelId: number;
+  totalLevels: number;
   levelName: string;
   score: number;
   status: GameStatus;
   remainingBeads: number;
   muted: boolean;
+  devMode: boolean;
 }

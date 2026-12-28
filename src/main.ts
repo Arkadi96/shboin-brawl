@@ -16,7 +16,27 @@ function renderOverlay(snap: GameSnapshot): void {
   if (!overlayRoot) return;
 
   if (snap.status === 'playing') {
-    overlayRoot.innerHTML = '';
+    if (!snap.devMode) {
+      overlayRoot.innerHTML = '';
+      return;
+    }
+    overlayRoot.innerHTML = `
+      <div id="dev-bar" class="dev-bar">
+        ${LEVELS.map(
+          (lvl, i) =>
+            `<button class="dev-btn ${lvl.id === snap.levelId ? 'active' : ''}" data-dev-lvl="${i}">L${lvl.id}</button>`
+        ).join('')}
+        <button class="dev-btn" data-dev-action="reset">Reset</button>
+      </div>
+    `;
+    overlayRoot.querySelectorAll<HTMLElement>('[data-dev-lvl]').forEach((el) => {
+      el.addEventListener('click', () => {
+        game.loadLevel(Number(el.dataset.devLvl));
+      });
+    });
+    overlayRoot.querySelector('[data-dev-action="reset"]')?.addEventListener('click', () => {
+      game.retryLevel();
+    });
     return;
   }
 
@@ -34,6 +54,7 @@ function renderOverlay(snap: GameSnapshot): void {
           </div>
           <div class="modal-actions">
             <button class="btn primary" data-action="resume">Resume</button>
+            <button class="btn" data-action="dev">${snap.devMode ? '🛠️ Dev Mode: ON' : '🛠️ Dev Mode: OFF'}</button>
             <button class="btn" data-action="mute">${snap.muted ? '🔇 Sound: OFF' : '🔊 Sound: ON'}</button>
             <button class="btn warn" data-action="retry">Restart Level</button>
           </div>
@@ -43,6 +64,9 @@ function renderOverlay(snap: GameSnapshot): void {
 
     overlayRoot.querySelector('[data-action="resume"]')?.addEventListener('click', () => {
       game.setPaused(false);
+    });
+    overlayRoot.querySelector('[data-action="dev"]')?.addEventListener('click', () => {
+      game.toggleDevMode();
     });
     overlayRoot.querySelector('[data-action="mute"]')?.addEventListener('click', () => {
       game.toggleMute();

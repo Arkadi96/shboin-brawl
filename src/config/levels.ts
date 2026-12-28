@@ -8,6 +8,8 @@ const CHAR_MAP: Record<string, BeadColor | null> = {
   B: 'blue',
   Y: 'yellow',
   T: 'teal',
+  P: 'purple',
+  G: 'green',
 };
 
 function parseArt(rowsTopToBottom: string[]): Array<Array<BeadColor | null>> {
@@ -81,6 +83,42 @@ const LEVEL_3_ART = [
   'RRRRRRRRRRRRRRRR',
 ];
 
+// Level 4: 32x32 Castle Sunset (6 colors, high density)
+const LEVEL_4_ART = [
+  'PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP',
+  'PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP',
+  'PPPPPYYYYPPPPPPPPPPPPPPPPPPPPPPP',
+  'PPPPYYYYYYPPPPPPPPPPPPPPPPPPPPPP',
+  'PPPPYYYYYYPPPPPPPPPTTTTTPPPPPPPP',
+  'PPPPPYYYYPPPPTTTTTTTPPPPPPPTTTTT',
+  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
+  'TTTTTRRTTTTTTTTTTTTTTTTTTRRTTTTT',
+  'TTTTRRRRTTTTTTTTTTTTTTTTRRRRTTTT',
+  'TTTRRRRRRTTTTTTTTTTTTTTRRRRRRTTT',
+  'TTBBBBBBBBTTTTTTTTTTTTBBBBBBBBTT',
+  'TTBBYBBYBBTTBBTBBTBBTTBBYBBYBBTT',
+  'TTBBBBBBBBBBBBBBBBBBBBBBBBBBBBTT',
+  'TTBBBBBBBBBBBBRRRRBBBBBBBBBBBBTT',
+  'TTBBYBBYBBBBBBRRRRBBBBBBYBBYBBTT',
+  'TTBBBBBBBBBBBBRRRRBBBBBBBBBBBBTT',
+  'TTBBBBBBBBBBRRRRRRRRBBBBBBBBBBTT',
+  'TTBBBBBBBBBBBBBBBBBBBBBBBBBBBBTT',
+  'TTBBYBBYBBBBBBYYYYBBBBBBYBBYBBTT',
+  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
+  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
+  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
+  'GGGGGGGGGGGGGYYYYYYGGGGGGGGGGGGG',
+  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG',
+  'GGGGGGGGGTTTGGGGGGGGTTTGGGGGGGGG',
+  'GGGGGGGGTTTTTGGGGGGTTTTTGGGGGGGG',
+  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG',
+  'GGRRGGGGGGGGGGGGGGGGGGGGGGGGRRGG',
+  'GGRRGGGGPPPGGGGGGGGGGPPPGGGGRRGG',
+  'GGGGGGGGPPPGGGGGGGGGGPPPGGGGGGGG',
+  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG',
+  'RRRRBBBBYYYYTTTTPPPPGGGGGGGGGGGG',
+];
+
 export const LEVELS: LevelConfig[] = [
   {
     id: 1,
@@ -88,6 +126,7 @@ export const LEVELS: LevelConfig[] = [
     cols: 12,
     rows: 12,
     splitSize: 24,
+    slotCount: 4,
     grid: parseArt(LEVEL_1_ART),
   },
   {
@@ -96,6 +135,7 @@ export const LEVELS: LevelConfig[] = [
     cols: 14,
     rows: 14,
     splitSize: 28,
+    slotCount: 4,
     grid: parseArt(LEVEL_2_ART),
   },
   {
@@ -104,7 +144,17 @@ export const LEVELS: LevelConfig[] = [
     cols: 16,
     rows: 16,
     splitSize: 32,
+    slotCount: 3,
     grid: parseArt(LEVEL_3_ART),
+  },
+  {
+    id: 4,
+    name: 'Castle Sunset',
+    cols: 32,
+    rows: 32,
+    splitSize: 55,
+    slotCount: 4,
+    grid: parseArt(LEVEL_4_ART),
   },
 ];
 
@@ -121,6 +171,8 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     blue: 0,
     yellow: 0,
     teal: 0,
+    purple: 0,
+    green: 0,
   };
 
   for (let c = 0; c < level.cols; c++) {
@@ -142,6 +194,8 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     blue: [],
     yellow: [],
     teal: [],
+    purple: [],
+    green: [],
   };
 
   for (const color of COLOR_ORDER) {

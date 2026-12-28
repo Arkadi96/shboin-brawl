@@ -12,6 +12,7 @@ export interface LayoutMetrics {
   width: number;
   height: number;
   pauseRect: Rect;
+  devRect: Rect;
   boardRect: Rect;
   cellSize: number;
   gridOriginX: number;
@@ -39,19 +40,32 @@ export interface RenderState {
   collectedByColor: Record<BeadColor, number>;
   exposedBottomColors: Set<BeadColor>;
   pulseTime: number;
+  devMode: boolean;
 }
 
 export class Renderer {
-  public computeLayout(width: number, height: number, cols: number, rows: number): LayoutMetrics {
+  public computeLayout(
+    width: number,
+    height: number,
+    cols: number,
+    rows: number,
+    slotCount: number
+  ): LayoutMetrics {
     const padX = Math.round(width * 0.05);
 
     // 1. Top HUD (~11% height)
-    const hudH = Math.max(76, Math.round(height * 0.12));
+    const hudH = Math.max(82, Math.round(height * 0.13));
     const pauseSize = 36;
     const pauseRect: Rect = {
       x: width - padX - pauseSize,
       y: 14,
       w: pauseSize,
+      h: pauseSize,
+    };
+    const devRect: Rect = {
+      x: pauseRect.x - 48,
+      y: 14,
+      w: 42,
       h: pauseSize,
     };
 
@@ -80,7 +94,6 @@ export class Renderer {
     // 4. Active Slots Row (~15% height)
     const slotsTop = railY + Math.max(36, Math.round(height * 0.055));
     const slotGap = 10;
-    const slotCount = 4;
     const slotW = Math.floor((maxBoardW - slotGap * (slotCount - 1)) / slotCount);
     const slotH = Math.min(82, Math.max(62, Math.round(height * 0.115)));
     const slotsStartX = Math.round((width - (slotW * slotCount + slotGap * (slotCount - 1))) / 2);
@@ -114,6 +127,7 @@ export class Renderer {
       width,
       height,
       pauseRect,
+      devRect,
       boardRect,
       cellSize,
       gridOriginX,
@@ -196,30 +210,51 @@ export class Renderer {
     ctx.fillRect(pr.x + 11, pr.y + 10, 4, 16);
     ctx.fillRect(pr.x + 21, pr.y + 10, 4, 16);
 
+    // Dev Mode toggle pill
+    const dr = layout.devRect;
+    ctx.fillStyle = state.devMode ? '#FBC02D' : '#223548';
+    ctx.strokeStyle = state.devMode ? '#FFF59D' : 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(dr.x, dr.y, dr.w, dr.h, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = state.devMode ? '#182430' : '#9FB3C8';
+    ctx.font = '800 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DEV', dr.x + dr.w / 2, dr.y + dr.h / 2 + 0.5);
+    ctx.textBaseline = 'alphabetic';
+
     // Sub-bar pill with per-color progress
     const activeColors = COLOR_ORDER.filter((c) => state.totalsByColor[c] > 0);
-    const pillW = Math.min(layout.width - padX * 2, activeColors.length * 88 + 18);
-    const pillH = 26;
+    const twoRows = activeColors.length > 4;
+    const colsPerRow = twoRows ? Math.ceil(activeColors.length / 2) : Math.max(1, activeColors.length);
+    const pillW = Math.min(layout.width - padX * 2, colsPerRow * 92 + 18);
+    const pillH = twoRows ? 38 : 26;
     const pillX = Math.round((layout.width - pillW) / 2);
-    const pillY = 56;
+    const pillY = twoRows ? 52 : 56;
 
     ctx.fillStyle = 'rgba(18, 32, 46, 0.72)';
     ctx.beginPath();
     ctx.roundRect(pillX, pillY, pillW, pillH, 13);
     ctx.fill();
 
-    const stepW = pillW / Math.max(1, activeColors.length);
+    const stepW = pillW / colsPerRow;
     activeColors.forEach((c, idx) => {
-      const cx = pillX + stepW * (idx + 0.5);
-      const cy = pillY + pillH / 2;
-      this.drawGlossyBead(ctx, cx - 22, cy, 6.5, c);
+      const rowIdx = twoRows ? Math.floor(idx / colsPerRow) : 0;
+      const colIdx = twoRows ? idx % colsPerRow : idx;
+      const cx = pillX + stepW * (colIdx + 0.5);
+      const cy = twoRows ? pillY + 10 + rowIdx * 18 : pillY + pillH / 2;
+      this.drawGlossyBead(ctx, cx - 22, cy, twoRows ? 5.2 : 6.5, c);
       ctx.fillStyle = '#E8EEF2';
-      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.font = `700 ${twoRows ? 10 : 11}px system-ui, sans-serif`;
       ctx.textAlign = 'left';
       ctx.fillText(
         `${state.collectedByColor[c]}/${state.totalsByColor[c]}`,
-        cx - 12,
-        cy + 4
+        cx - 13,
+        cy + 3.5
       );
     });
 
@@ -266,7 +301,7 @@ export class Renderer {
     }
 
     // Draw beads
-    const radius = Math.max(4, layout.cellSize * 0.41);
+    const radius = Math.max(2.5, layout.cellSize * 0.41);
     for (let c = 0; c < state.cols; c++) {
       for (let r = 0; r < state.rows; r++) {
         const bead = state.grid[c][r];
@@ -521,12 +556,19 @@ export class Renderer {
     layout: LayoutMetrics,
     state: RenderState
   ): void {
-    const baseRadius = Math.max(4, layout.cellSize * 0.41);
+    const baseRadius = Math.max(2.5, layout.cellSize * 0.41);
     for (const fb of state.flyingBeads) {
+      let targetX = fb.targetX;
+      let targetY = fb.targetY;
+      if (state.sweepingMagnet && state.sweepingMagnet.id === fb.magnetId) {
+        const livePos = this.getRailMagnetPos(layout, state.sweepingMagnet.railCol);
+        targetX = livePos.x;
+        targetY = livePos.y - 6;
+      }
       const t = Math.min(1, fb.t / fb.duration);
       const inv = 1 - t;
-      const x = inv * inv * fb.startX + 2 * inv * t * fb.ctrlX + t * t * fb.targetX;
-      const y = inv * inv * fb.startY + 2 * inv * t * fb.ctrlY + t * t * fb.targetY;
+      const x = inv * inv * fb.startX + 2 * inv * t * fb.ctrlX + t * t * targetX;
+      const y = inv * inv * fb.startY + 2 * inv * t * fb.ctrlY + t * t * targetY;
       const scale = 1 + Math.sin(t * Math.PI) * 0.22;
       this.drawGlossyBead(ctx, x, y, baseRadius * scale, fb.colorId);
     }
@@ -567,7 +609,7 @@ export class Renderer {
 
     ctx.fillStyle = grad;
     ctx.strokeStyle = '#182430';
-    ctx.lineWidth = Math.max(1.2, radius * 0.14);
+    ctx.lineWidth = Math.max(0.6, radius * 0.14);
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
