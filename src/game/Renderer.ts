@@ -22,7 +22,6 @@ export interface LayoutMetrics {
   railRight: number;
   slotRects: Rect[];
   queueRects: Rect[];
-  zumaTrackRect: Rect;
 }
 
 export interface RenderState {
@@ -71,9 +70,9 @@ export class Renderer {
       h: pauseSize,
     };
 
-    // 2. Playable Grid Board (~45% height)
+    // 2. Playable Grid Board (~49% height)
     const boardTop = hudH + 6;
-    const maxBoardH = Math.round(height * 0.45);
+    const maxBoardH = Math.round(height * 0.49);
     const maxBoardW = width - padX * 2;
     const cellSize = Math.floor(Math.min((maxBoardW - 16) / cols, (maxBoardH - 16) / rows));
     const gridW = cellSize * cols;
@@ -88,16 +87,16 @@ export class Renderer {
       h: gridH + 16,
     };
 
-    // 3. Horizontal Sweeping Rail
-    const railY = boardRect.y + boardRect.h + Math.max(26, Math.round(height * 0.042));
+    // 3. Horizontal Sweeping Rail (~10% height)
+    const railY = boardRect.y + boardRect.h + Math.max(30, Math.round(height * 0.048));
     const railLeft = boardRect.x;
     const railRight = boardRect.x + boardRect.w;
 
-    // 4. Active Slots Row
-    const slotsTop = railY + Math.max(30, Math.round(height * 0.048));
+    // 4. Active Slots Row (~15% height)
+    const slotsTop = railY + Math.max(36, Math.round(height * 0.055));
     const slotGap = 10;
     const slotW = Math.floor((maxBoardW - slotGap * (slotCount - 1)) / slotCount);
-    const slotH = Math.min(76, Math.max(58, Math.round(height * 0.105)));
+    const slotH = Math.min(82, Math.max(62, Math.round(height * 0.115)));
     const slotsStartX = Math.round((width - (slotW * slotCount + slotGap * (slotCount - 1))) / 2);
     const slotRects: Rect[] = [];
     for (let i = 0; i < slotCount; i++) {
@@ -109,11 +108,11 @@ export class Renderer {
       });
     }
 
-    // 5. Magnet Garage (4 selectable slots) + Zuma Upcoming Track
-    const queueTop = slotsTop + slotH + Math.max(12, Math.round(height * 0.018));
-    const queueCount = 4;
-    const qSize = Math.min(slotW - 4, Math.max(48, Math.round(height * 0.082)));
-    const qGap = 12;
+    // 5. Next 3 Upcoming Colors Queue (~15% height)
+    const queueTop = slotsTop + slotH + Math.max(16, Math.round(height * 0.025));
+    const queueCount = 3;
+    const qSize = Math.min(slotW - 4, Math.max(54, Math.round(height * 0.092)));
+    const qGap = 14;
     const qStartX = Math.round((width - (qSize * queueCount + qGap * (queueCount - 1))) / 2);
     const queueRects: Rect[] = [];
     for (let i = 0; i < queueCount; i++) {
@@ -124,13 +123,6 @@ export class Renderer {
         h: qSize,
       });
     }
-
-    const zumaTrackRect: Rect = {
-      x: boardRect.x,
-      y: queueTop + qSize + 10,
-      w: boardRect.w,
-      h: 28,
-    };
 
     return {
       width,
@@ -146,7 +138,6 @@ export class Renderer {
       railRight,
       slotRects,
       queueRects,
-      zumaTrackRect,
     };
   }
 
@@ -237,11 +228,11 @@ export class Renderer {
     ctx.fillText('DEV', dr.x + dr.w / 2, dr.y + dr.h / 2 + 0.5);
     ctx.textBaseline = 'alphabetic';
 
-    // Sub-bar pill with per-color progress
+    // Sub-bar pill with remaining bead count per color
     const activeColors = COLOR_ORDER.filter((c) => state.totalsByColor[c] > 0);
     const twoRows = activeColors.length > 4;
     const colsPerRow = twoRows ? Math.ceil(activeColors.length / 2) : Math.max(1, activeColors.length);
-    const pillW = Math.min(layout.width - padX * 2, colsPerRow * 92 + 18);
+    const pillW = Math.min(layout.width - padX * 2, colsPerRow * 74 + 18);
     const pillH = twoRows ? 38 : 26;
     const pillX = Math.round((layout.width - pillW) / 2);
     const pillY = twoRows ? 52 : 56;
@@ -257,15 +248,12 @@ export class Renderer {
       const colIdx = twoRows ? idx % colsPerRow : idx;
       const cx = pillX + stepW * (colIdx + 0.5);
       const cy = twoRows ? pillY + 10 + rowIdx * 18 : pillY + pillH / 2;
-      this.drawGlossyBead(ctx, cx - 22, cy, twoRows ? 5.2 : 6.5, c);
-      ctx.fillStyle = '#E8EEF2';
+      const remaining = Math.max(0, state.totalsByColor[c] - state.collectedByColor[c]);
+      this.drawGlossyBead(ctx, cx - 15, cy, twoRows ? 5.2 : 6.2, c);
+      ctx.fillStyle = remaining === 0 ? '#86EFAC' : '#E8EEF2';
       ctx.font = `700 ${twoRows ? 10 : 11}px system-ui, sans-serif`;
       ctx.textAlign = 'left';
-      ctx.fillText(
-        `${state.collectedByColor[c]}/${state.totalsByColor[c]}`,
-        cx - 13,
-        cy + 3.5
-      );
+      ctx.fillText(remaining === 0 ? '✓' : `${remaining}`, cx - 6, cy + 3.5);
     });
 
     ctx.restore();
@@ -308,17 +296,6 @@ export class Renderer {
       ctx.moveTo(layout.gridOriginX, y);
       ctx.lineTo(layout.gridOriginX + gridW, y);
       ctx.stroke();
-    }
-
-    // Subtle vertical pull-beam highlight on the column directly above the active magnet
-    if (state.sweepingMagnet) {
-      const activeCol = Math.max(0, Math.min(state.cols - 1, Math.round(state.sweepingMagnet.railCol)));
-      const colX = layout.gridOriginX + activeCol * layout.cellSize;
-      ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.fillStyle = BEAD_COLORS[state.sweepingMagnet.colorId].light;
-      ctx.fillRect(colX, layout.gridOriginY, layout.cellSize, gridH);
-      ctx.restore();
     }
 
     // Draw beads
@@ -415,9 +392,8 @@ export class Renderer {
         pos.y,
         24 * scale,
         m.colorId,
-        `${m.currentCount}/${m.maxCapacity}`,
-        m.currentCount,
-        m.maxCapacity,
+        state.collectedByColor[m.colorId],
+        state.totalsByColor[m.colorId],
         m.flashMs > 0
       );
     }
@@ -435,9 +411,8 @@ export class Renderer {
         pos.y - p * 75,
         24 * scale,
         cm.colorId,
-        `${cm.currentCount}/${cm.maxCapacity}`,
-        cm.currentCount,
-        cm.maxCapacity,
+        state.collectedByColor[cm.colorId],
+        state.totalsByColor[cm.colorId],
         cm.flashMs > 0
       );
       ctx.restore();
@@ -454,6 +429,7 @@ export class Renderer {
       const isParkedReady =
         mag !== null &&
         mag.state === 'parked' &&
+        state.sweepingMagnet === null &&
         state.exposedBottomColors.has(mag.colorId);
 
       ctx.save();
@@ -492,16 +468,15 @@ export class Renderer {
             cy,
             Math.min(r.w, r.h) * 0.28,
             mag.colorId,
-            `${mag.currentCount}/${mag.maxCapacity}`,
-            mag.currentCount,
-            mag.maxCapacity,
+            state.collectedByColor[mag.colorId],
+            state.totalsByColor[mag.colorId],
             false
           );
           ctx.restore();
           ctx.fillStyle = BEAD_COLORS[mag.colorId].light;
           ctx.font = '800 9px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('TAP TO PARK', cx, r.y + r.h - 7);
+          ctx.fillText('SWEEPING', cx, r.y + r.h - 7);
         } else {
           this.drawHorseshoeMagnet(
             ctx,
@@ -509,19 +484,14 @@ export class Renderer {
             cy,
             Math.min(r.w, r.h) * 0.3,
             mag.colorId,
-            `${mag.currentCount}/${mag.maxCapacity}`,
-            mag.currentCount,
-            mag.maxCapacity,
+            state.collectedByColor[mag.colorId],
+            state.totalsByColor[mag.colorId],
             mag.flashMs > 0
           );
           ctx.fillStyle = isParkedReady ? '#fde047' : '#9FB3C8';
           ctx.font = '800 9px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(
-            isParkedReady ? 'TAP TO SWEEP' : `PARKED ${mag.currentCount}/${mag.maxCapacity}`,
-            cx,
-            r.y + r.h - 7
-          );
+          ctx.fillText(isParkedReady ? 'TAP TO SWEEP' : 'WAITING', cx, r.y + r.h - 7);
         }
       }
     }
@@ -559,138 +529,14 @@ export class Renderer {
       for (let i = 0; i < visibleCount; i++) {
         const r = layout.queueRects[i];
         const mag = state.queue[i];
-        const shiftX = state.queueShiftAnim * (r.w + 12);
+        const shiftX = state.queueShiftAnim * (r.w + 14);
         const cx = r.x + r.w / 2 + shiftX;
         const cy = r.y + r.h / 2;
 
-        this.drawHorseshoeMagnet(
-          ctx,
-          cx,
-          cy,
-          r.w * 0.31,
-          mag.colorId,
-          `${mag.maxCapacity}`,
-          0,
-          mag.maxCapacity,
-          false
-        );
+        this.drawHorseshoeMagnet(ctx, cx, cy, r.w * 0.31, mag.colorId, 0, 1, false);
       }
       ctx.restore();
     }
-
-    this.renderZumaTrack(ctx, layout, state);
-  }
-
-  private renderZumaTrack(
-    ctx: CanvasRenderingContext2D,
-    layout: LayoutMetrics,
-    state: RenderState
-  ): void {
-    const tr = layout.zumaTrackRect;
-    const trackCy = tr.y + tr.h / 2;
-    const lastGarage = layout.queueRects[layout.queueRects.length - 1];
-    const mouthX = lastGarage ? lastGarage.x + lastGarage.w / 2 : tr.x + tr.w - 24;
-
-    ctx.save();
-    // Curved feed-chute elbow from track up into the 4th garage slot
-    if (lastGarage) {
-      ctx.strokeStyle = '#3D556E';
-      ctx.lineWidth = 14;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(mouthX - 18, trackCy);
-      ctx.quadraticCurveTo(mouthX, trackCy, mouthX, lastGarage.y + lastGarage.h + 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#162433';
-      ctx.lineWidth = 9;
-      ctx.beginPath();
-      ctx.moveTo(mouthX - 18, trackCy);
-      ctx.quadraticCurveTo(mouthX, trackCy, mouthX, lastGarage.y + lastGarage.h + 2);
-      ctx.stroke();
-    }
-
-    // Recessed Zuma groove bar
-    ctx.fillStyle = '#162433';
-    ctx.strokeStyle = '#3D556E';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(tr.x, tr.y, tr.w, tr.h, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    // Subtle directional chevrons along the groove
-    ctx.fillStyle = 'rgba(159, 179, 200, 0.25)';
-    ctx.font = '800 10px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (let cx = tr.x + 24; cx < mouthX - 16; cx += 28) {
-      ctx.fillText('▸', cx, trackCy + 0.5);
-    }
-
-    const upcoming = state.queue.slice(layout.queueRects.length);
-    if (upcoming.length === 0) {
-      ctx.fillStyle = 'rgba(159, 179, 200, 0.42)';
-      ctx.font = '700 10px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('QUEUE EMPTY', tr.x + tr.w / 2, trackCy + 0.5);
-      ctx.restore();
-      return;
-    }
-
-    const ballR = 9.5;
-    const spacing = ballR * 2 + 4;
-    const tailLimitX = tr.x + 30;
-    const maxBalls = Math.max(1, Math.floor((mouthX - tailLimitX) / spacing) + 1);
-    const shownCount = Math.min(upcoming.length, maxBalls);
-    const rollShift = state.queueShiftAnim * spacing;
-
-    for (let i = shownCount - 1; i >= 0; i--) {
-      const mag = upcoming[i];
-      const bx = mouthX - i * spacing + rollShift;
-      if (bx < tr.x + 12 || bx > tr.x + tr.w - 8) continue;
-
-      if (i === 0) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.arc(bx, trackCy, ballR + 2.2, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      this.drawGlossyBead(ctx, bx, trackCy, ballR, mag.colorId);
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = 'rgba(16, 28, 40, 0.9)';
-      ctx.lineWidth = 2.5;
-      ctx.font = '800 9px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const label = `${mag.maxCapacity}`;
-      ctx.strokeText(label, bx, trackCy + 0.5);
-      ctx.fillText(label, bx, trackCy + 0.5);
-    }
-
-    if (upcoming.length > shownCount) {
-      const extra = upcoming.length - shownCount;
-      const pillX = tr.x + 6;
-      const pillY = trackCy - 9;
-      ctx.fillStyle = '#24384C';
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(pillX, pillY, 28, 18, 9);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#E8EEF2';
-      ctx.font = '800 9px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`+${extra}`, pillX + 14, trackCy + 0.5);
-    }
-
-    ctx.restore();
   }
 
   private renderFlyingBeadsAndSparkles(
@@ -780,9 +626,8 @@ export class Renderer {
     cy: number,
     size: number,
     colorId: BeadColor,
-    label: string,
-    currentCount: number,
-    maxCapacity: number,
+    collectedCount: number,
+    totalCount: number,
     flashWhite: boolean
   ): void {
     const c = BEAD_COLORS[colorId];
@@ -808,8 +653,8 @@ export class Renderer {
     ctx.fill();
 
     // Collected mini-beads piled inside the U-cradle
-    if (currentCount > 0) {
-      const ratio = Math.min(1, currentCount / Math.max(1, maxCapacity));
+    if (collectedCount > 0) {
+      const ratio = Math.min(1, collectedCount / Math.max(1, totalCount));
       const dots = Math.max(1, Math.round(ratio * 5));
       for (let i = 0; i < dots; i++) {
         const dx = (i - (dots - 1) / 2) * (size * 0.22);
@@ -857,23 +702,6 @@ export class Renderer {
     ctx.arc(-midR, -armH * 0.35, 1.8, 0, Math.PI * 2);
     ctx.arc(midR, -armH * 0.35, 1.8, 0, Math.PI * 2);
     ctx.fill();
-
-    // Recessed capacity badge at bottom center
-    const badgeW = Math.max(size * 1.15, label.length * 6.8 + 8);
-    const badgeH = Math.max(14, size * 0.56);
-    ctx.fillStyle = 'rgba(18, 30, 44, 0.9)';
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(-badgeW / 2, size * 0.32, badgeW, badgeH, 5);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `800 ${Math.max(9, Math.round(size * 0.38))}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 0, size * 0.32 + badgeH / 2 + 0.5);
 
     ctx.restore();
   }

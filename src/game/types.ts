@@ -14,8 +14,6 @@ export type MagnetState = 'queued' | 'sweeping' | 'parked' | 'completing';
 export interface MagnetData {
   id: number;
   colorId: BeadColor;
-  maxCapacity: number;
-  currentCount: number;
   state: MagnetState;
   slotIndex: number | null;
   railCol: number; // continuous column position [0..cols-1]
@@ -54,7 +52,6 @@ export interface LevelConfig {
   name: string;
   cols: number;
   rows: number;
-  splitSize: number;
   slotCount: number;
   grid: Array<Array<BeadColor | null>>; // [col][row], row 0 = bottom
 }

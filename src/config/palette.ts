@@ -1,4 +1,12 @@
-export type BeadColor = 'red' | 'blue' | 'yellow' | 'teal' | 'purple' | 'green';
+export type BeadColor =
+  | 'red'
+  | 'blue'
+  | 'yellow'
+  | 'teal'
+  | 'purple'
+  | 'green'
+  | 'orange'
+  | 'pink';
 
 export interface ColorStyle {
   id: BeadColor;
@@ -58,6 +66,44 @@ export const BEAD_COLORS: Record<BeadColor, ColorStyle> = {
     light: '#A5D6A7',
     glow: 'rgba(67, 160, 71, 0.55)',
   },
+  orange: {
+    id: 'orange',
+    label: 'Orange',
+    base: '#FB8C00',
+    dark: '#B25800',
+    light: '#FFCC80',
+    glow: 'rgba(251, 140, 0, 0.55)',
+  },
+  pink: {
+    id: 'pink',
+    label: 'Pink',
+    base: '#EC407A',
+    dark: '#AD1457',
+    light: '#F8BBD0',
+    glow: 'rgba(236, 64, 122, 0.55)',
+  },
 };
 
-export const COLOR_ORDER: BeadColor[] = ['red', 'blue', 'yellow', 'teal', 'purple', 'green'];
+export const COLOR_ORDER: BeadColor[] = [
+  'red',
+  'blue',
+  'yellow',
+  'teal',
+  'purple',
+  'green',
+  'orange',
+  'pink',
+];
+
+export function createColorRecord(initial = 0): Record<BeadColor, number> {
+  return {
+    red: initial,
+    blue: initial,
+    yellow: initial,
+    teal: initial,
+    purple: initial,
+    green: initial,
+    orange: initial,
+    pink: initial,
+  };
+}

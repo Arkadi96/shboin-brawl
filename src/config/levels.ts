@@ -1,6 +1,5 @@
-import type { MagnetData } from '../game/types';
-import type { LevelConfig } from '../game/types';
-import { COLOR_ORDER, type BeadColor } from './palette';
+import type { LevelConfig, MagnetData } from '../game/types';
+import { COLOR_ORDER, createColorRecord, type BeadColor } from './palette';
 
 const CHAR_MAP: Record<string, BeadColor | null> = {
   '.': null,
@@ -10,6 +9,8 @@ const CHAR_MAP: Record<string, BeadColor | null> = {
   T: 'teal',
   P: 'purple',
   G: 'green',
+  O: 'orange',
+  K: 'pink',
 };
 
 function parseArt(rowsTopToBottom: string[]): Array<Array<BeadColor | null>> {
@@ -29,151 +30,146 @@ function parseArt(rowsTopToBottom: string[]): Array<Array<BeadColor | null>> {
   return grid;
 }
 
-// Level 1: 12x12 Pixel Heart (Red, Yellow, Teal)
+// Level 1: 14x14 Heart Figure (4 colors, 3 slots)
 const LEVEL_1_ART = [
-  'TTTTTTTTTTTT',
-  'TTTRRTTTTRRT',
-  'TTRRRRTRRRRT',
-  'TRRRRRRRRRRT',
-  'TRRYRRRRRYRT',
-  'TRRRRRRRRRRT',
-  'TTRRRRRRRRRT',
-  'TTTRRRRRRRTT',
-  'TTTTRRRRRTTT',
-  'TTTTTRRRTTTT',
-  'TTTTTTRTTTTT',
-  'YYYYYYYYYYYY',
+  '..............',
+  '..RRR....RRR..',
+  '.RRRRR..RRRRR.',
+  '.RRRRRRRRRRRR.',
+  '.RRRRRRRRRRRR.',
+  '.RRYYYYYYYYRR.',
+  '..YYYYYYYYYY..',
+  '...YYYYYYYY...',
+  '....TTTTTT....',
+  '.....TTTT.....',
+  '.....PPPP.....',
+  '......PP......',
+  '..............',
+  '..............',
 ];
 
-// Level 2: 14x14 Sunny Smiley (Yellow, Blue, Red)
+// Level 2: 16x16 Rocket Figure (5 colors, 3 slots)
 const LEVEL_2_ART = [
-  'BBBBBBBBBBBBBB',
-  'BBBYYYYYYYYBBB',
-  'BBYYYYYYYYYYBB',
-  'BYYYYYYYYYYYYB',
-  'BYYBYYYYYYBYYB',
-  'BYYBYYYYYYBYYB',
-  'BYYYYYYYYYYYYB',
-  'BYYYYYYYYYYYYB',
-  'BYYRYYYYYYRYYB',
-  'BYYYRYYYYRYYYB',
-  'BYYYYRRRRYYYYB',
-  'BBYYYYYYYYYYBB',
-  'BBBYYYYYYYYBBB',
-  'RRRRRRRRRRRRRR',
+  '................',
+  '.......RR.......',
+  '......RRRR......',
+  '.....RRRRRR.....',
+  '.....BBBBBB.....',
+  '.....BBTTBB.....',
+  '.....BTTTTB.....',
+  '.....BBTTBB.....',
+  '.....BBBBBB.....',
+  '....RBBBBBBR....',
+  '...RRBBBBBBRR...',
+  '..RRRBBBBBBRRR..',
+  '..RR.OOOOOO.RR..',
+  '.....OOOOOO.....',
+  '......YYYY......',
+  '.......YY.......',
 ];
 
-// Level 3: 16x16 Prism Star (Red, Blue, Yellow, Teal)
+// Level 3: 18x18 Butterfly Figure (6 colors, 3 slots)
 const LEVEL_3_ART = [
-  'BBBBBBBYYBBBBBBB',
-  'BBBBBBYYYYBBBBBB',
-  'BBBBBYYYYYYBBBBB',
-  'RRRRRYYYYYYRRRRR',
-  'TRRRRYYYYYYRRRRT',
-  'TTRRRYYYYYYRRRTT',
-  'TTTRRYYYYYYRRTTT',
-  'TTTTRYYYYYYRTTTT',
-  'TTTTYYYYYYYYTTTT',
-  'TTTYYYYYYYYYYTTT',
-  'TTYYYYBBBBYYYYTT',
-  'TYYYYBBBBBBYYYYT',
-  'YYYYBBBBBBBBYYYY',
-  'TTTBBBBBBBBBBTTT',
-  'TTBBBBBBBBBBBBTT',
-  'RRRRRRRRRRRRRRRR',
+  '..................',
+  '.....P......P.....',
+  '......P....P......',
+  '.RRRR..PPPP..RRRR.',
+  '.RRRRR..PP..RRRRR.',
+  '.RRYYRR.PP.RRYYRR.',
+  '.RYYYYR.PP.RYYYYR.',
+  '..YYYY..PP..YYYY..',
+  '...BBBB.PP.BBBB...',
+  '..BBBBBBBBBBBBBB..',
+  '..BBTTBBBBBBTTBB..',
+  '...TTTBBBBBBTTT...',
+  '....TTGGGGGGTT....',
+  '.....GGGGGGGG.....',
+  '......GGGGGG......',
+  '.......GGGG.......',
+  '........PP........',
+  '..................',
 ];
 
-// Level 4: 32x32 Holiday Bell (6 colors with empty surrounding spaces)
+// Level 4: 32x32 Christmas Tree Figure (8 colors, 4 slots)
 const LEVEL_4_ART = [
+  '................................',
+  '...............YY...............',
   '..............YYYY..............',
-  '.............YY..YY.............',
-  '.............YY..YY.............',
+  '.............YYYYYY.............',
   '..............YYYY..............',
-  '.........RRRR..YY..RRRR.........',
-  '.......RRRRRR.PPPP.RRRRRR.......',
-  '........GGGG.RRRRRR.GGGG........',
-  '.........GGG.RRRRRR.GGG.........',
-  '...........YYYYYYYYYY...........',
-  '..........PPPPPPPPPPPP..........',
-  '.........PPPPPPPPPPPPPP.........',
-  '........GGGGGGGGGGGGGGGG........',
-  '........GGGGGGGGGGGGGGGG........',
-  '.......TTTTTTTTTTTTTTTTTT.......',
-  '.......TTTTTTTTTTTTTTTTTT.......',
-  '......BBBBBBBBBBBBBBBBBBBB......',
-  '......BBBBBBBBBBBBBBBBBBBB......',
-  '.....YYYYYYYYYYYYYYYYYYYYYY.....',
-  '.....YYYYYYYYYYYYYYYYYYYYYY.....',
-  '....PPPPPPPPPPPPPPPPPPPPPPPP....',
-  '....PPPPPPPPPPPPPPPPPPPPPPPP....',
+  '..............GGGG..............',
+  '.............GGGGGG.............',
+  '............GGKGGGKG............',
+  '...........GGGGGGGGGG...........',
+  '..........GKKKKKKKKKKG..........',
+  '...........GGGGGGGGGG...........',
+  '..........GGGGGGGGGGGG..........',
+  '.........GGPPGGGGGGPPGG.........',
+  '........GGGGPPPPPPPPGGGG........',
+  '.......GGGGGGGGGGGGGGGGGG.......',
+  '.........GGGGGGGGGGGGGG.........',
+  '........GGGGTTTTTTTTGGGG........',
+  '.......GGTTTTTTTTTTTTTTGG.......',
+  '......GGGGGGGGGGGGGGGGGGGG......',
+  '.....GGGGBBBBBBBBBBBBBBGGGG.....',
+  '......GGGGGGGGGGGGGGGGGGGG......',
+  '.....GGGRRRRRRRRRRRRRRRRGGG.....',
+  '....GGGGGRRRRRRRRRRRRRRGGGGG....',
   '...GGGGGGGGGGGGGGGGGGGGGGGGGG...',
-  '...GGGGGGGGGGGGGGGGGGGGGGGGGG...',
-  '..TTTTTTTTTTTTTTTTTTTTTTTTTTTT..',
-  '..TTTTTTTTTTTTTTTTTTTTTTTTTTTT..',
-  '..BBBBBBBBBBBBBBBBBBBBBBBBBBBB..',
-  '..BBBBBBBBBBBBBBBBBBBBBBBBBBBB..',
-  '.RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR.',
-  '.RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR.',
-  '...........YYYYYYYYYY...........',
-  '...........YYYYYYYYYY...........',
-  '...........YYYYYYYYYY...........',
+  '..GGGGGGGGGGGGGGGGGGGGGGGGGGGG..',
+  '..YYYYYYYYYYYYYYYYYYYYYYYYYYYY..',
+  '.............OOOOOO.............',
+  '.............OOOOOO.............',
+  '.............OOOOOO.............',
+  '............OOOOOOOO............',
+  '............OOOOOOOO............',
+  '................................',
 ];
 
 export const LEVELS: LevelConfig[] = [
   {
     id: 1,
-    name: 'Pixel Heart',
-    cols: 12,
-    rows: 12,
-    splitSize: 24,
-    slotCount: 4,
+    name: 'Heart',
+    cols: 14,
+    rows: 14,
+    slotCount: 3,
     grid: parseArt(LEVEL_1_ART),
   },
   {
     id: 2,
-    name: 'Sunny Smiley',
-    cols: 14,
-    rows: 14,
-    splitSize: 28,
-    slotCount: 4,
+    name: 'Rocket',
+    cols: 16,
+    rows: 16,
+    slotCount: 3,
     grid: parseArt(LEVEL_2_ART),
   },
   {
     id: 3,
-    name: 'Prism Star',
-    cols: 16,
-    rows: 16,
-    splitSize: 32,
+    name: 'Butterfly',
+    cols: 18,
+    rows: 18,
     slotCount: 3,
     grid: parseArt(LEVEL_3_ART),
   },
   {
     id: 4,
-    name: 'Holiday Bell',
+    name: 'Christmas Tree',
     cols: 32,
     rows: 32,
-    splitSize: 30,
     slotCount: 4,
     grid: parseArt(LEVEL_4_ART),
   },
 ];
 
 /**
- * Splits each color's exact bead total into manageable magnets so the sum
- * of magnet capacities per color equals the exact bead count on the grid.
+ * Generates 1 magnet per active color (no capacity limit) ordered by bottom-up
+ * simulation so the level is solvable with `level.slotCount` Active Slots.
  */
 export function generateExactMagnetQueue(level: LevelConfig): {
   queue: MagnetData[];
   totalsByColor: Record<BeadColor, number>;
 } {
-  const totalsByColor: Record<BeadColor, number> = {
-    red: 0,
-    blue: 0,
-    yellow: 0,
-    teal: 0,
-    purple: 0,
-    green: 0,
-  };
+  const totalsByColor = createColorRecord(0);
 
   for (let c = 0; c < level.cols; c++) {
     for (let r = 0; r < level.rows; r++) {
@@ -182,20 +178,9 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     }
   }
 
-  const remainingByColor: Record<BeadColor, number> = { ...totalsByColor };
-
-  const defaultCap = (rem: number): number => {
-    let cap = Math.min(rem, level.splitSize);
-    // Avoid tiny 1..3 remainder magnets by balancing the last two chunks
-    if (rem > level.splitSize && rem - level.splitSize < 8) {
-      cap = Math.ceil(rem / 2);
-    }
-    return cap;
-  };
-
-  // Simulate bottom-up sweeping so the generated queue is always solvable
+  const remainingColors = COLOR_ORDER.filter((c) => totalsByColor[c] > 0);
   const simGrid: Array<Array<BeadColor | null>> = level.grid.map((col) => [...col]);
-  const simParked: Array<{ color: BeadColor; remaining: number }> = [];
+  const simParked: BeadColor[] = [];
 
   const getSimLowestRow = (g: Array<Array<BeadColor | null>>, col: number): number => {
     for (let r = 0; r < level.rows; r++) {
@@ -204,15 +189,24 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     return -1;
   };
 
-  const applySweep = (
+  const countRemainingInGrid = (g: Array<Array<BeadColor | null>>, color: BeadColor): number => {
+    let count = 0;
+    for (let c = 0; c < level.cols; c++) {
+      for (let r = 0; r < level.rows; r++) {
+        if (g[c][r] === color) count += 1;
+      }
+    }
+    return count;
+  };
+
+  const applySweepUnlimited = (
     g: Array<Array<BeadColor | null>>,
-    color: BeadColor,
-    cap: number
+    color: BeadColor
   ): number => {
     let pulled = 0;
-    while (pulled < cap) {
+    while (true) {
       let pulledThisPass = 0;
-      for (let c = 0; c < level.cols && pulled < cap; c++) {
+      for (let c = 0; c < level.cols; c++) {
         const r = getSimLowestRow(g, c);
         if (r !== -1 && g[c][r] === color) {
           g[c][r] = null;
@@ -225,24 +219,17 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     return pulled;
   };
 
-  const dryRunPull = (color: BeadColor, cap: number): number => {
-    const clone = simGrid.map((col) => [...col]);
-    return applySweep(clone, color, cap);
-  };
-
   const drainParked = (): void => {
     let changed = true;
     while (changed) {
       changed = false;
       for (let i = simParked.length - 1; i >= 0; i--) {
-        const pm = simParked[i];
-        const pulled = applySweep(simGrid, pm.color, pm.remaining);
-        if (pulled > 0) {
-          pm.remaining -= pulled;
+        const pc = simParked[i];
+        const pulled = applySweepUnlimited(simGrid, pc);
+        if (pulled > 0) changed = true;
+        if (countRemainingInGrid(simGrid, pc) === 0) {
+          simParked.splice(i, 1);
           changed = true;
-          if (pm.remaining <= 0) {
-            simParked.splice(i, 1);
-          }
         }
       }
     }
@@ -251,58 +238,26 @@ export function generateExactMagnetQueue(level: LevelConfig): {
   const queue: MagnetData[] = [];
   let nextId = 1;
 
-  while (COLOR_ORDER.some((c) => remainingByColor[c] > 0)) {
-    let bestColor: BeadColor | null = null;
-    let bestCap = 0;
-    let bestCompletes = false;
-    let bestPulled = -1;
+  while (remainingColors.length > 0) {
+    let bestIdx = 0;
+    let bestScore = -1;
 
-    for (const color of COLOR_ORDER) {
-      if (remainingByColor[color] <= 0) continue;
-      const stdCap = defaultCap(remainingByColor[color]);
-      const pulled = dryRunPull(color, stdCap);
-      const completes = pulled >= stdCap;
-
-      if (
-        bestColor === null ||
-        (completes && !bestCompletes) ||
-        (completes === bestCompletes && pulled > bestPulled)
-      ) {
-        bestColor = color;
-        bestCap = stdCap;
-        bestCompletes = completes;
-        bestPulled = pulled;
+    for (let i = 0; i < remainingColors.length; i++) {
+      const color = remainingColors[i];
+      const clone = simGrid.map((col) => [...col]);
+      const pulled = applySweepUnlimited(clone, color);
+      const clearsAll = countRemainingInGrid(clone, color) === 0;
+      const score = (clearsAll ? 10000 : 0) + pulled;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
       }
     }
 
-    // Slot-deadlock guard: if only 1 slot remains and no standard chunk completes,
-    // size this magnet to the largest reachable exposed amount so it completes immediately.
-    if (!bestCompletes && simParked.length >= level.slotCount - 1) {
-      let guardColor: BeadColor | null = null;
-      let guardReachable = 0;
-      for (const color of COLOR_ORDER) {
-        if (remainingByColor[color] <= 0) continue;
-        const maxTry = Math.min(remainingByColor[color], level.splitSize);
-        const reachable = dryRunPull(color, maxTry);
-        if (reachable > guardReachable) {
-          guardColor = color;
-          guardReachable = reachable;
-        }
-      }
-      if (guardColor !== null && guardReachable > 0) {
-        bestColor = guardColor;
-        bestCap = guardReachable;
-      }
-    }
-
-    if (bestColor === null) break;
-
-    remainingByColor[bestColor] -= bestCap;
+    const [bestColor] = remainingColors.splice(bestIdx, 1);
     queue.push({
       id: nextId++,
       colorId: bestColor,
-      maxCapacity: bestCap,
-      currentCount: 0,
       state: 'queued',
       slotIndex: null,
       railCol: 0,
@@ -312,9 +267,9 @@ export function generateExactMagnetQueue(level: LevelConfig): {
       completeProgress: 0,
     });
 
-    const actual = applySweep(simGrid, bestColor, bestCap);
-    if (actual < bestCap) {
-      simParked.push({ color: bestColor, remaining: bestCap - actual });
+    applySweepUnlimited(simGrid, bestColor);
+    if (countRemainingInGrid(simGrid, bestColor) > 0) {
+      simParked.push(bestColor);
     }
     drainParked();
   }
