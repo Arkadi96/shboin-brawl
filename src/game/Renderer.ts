@@ -32,7 +32,8 @@ export interface RenderState {
   rows: number;
   grid: Array<Array<Bead | null>>;
   activeSlots: Array<MagnetData | null>;
-  sweepingMagnet: MagnetData | null;
+  sweepingMagnets: MagnetData[];
+  activeColBounds: { minCol: number; maxCol: number };
   completingMagnets: MagnetData[];
   queueColumns: MagnetData[][];
   flyingBeads: FlyingBead[];
@@ -51,7 +52,8 @@ export class Renderer {
     height: number,
     cols: number,
     rows: number,
-    slotCount: number
+    slotCount: number,
+    garageCols: number
   ): LayoutMetrics {
     const padX = Math.round(width * 0.05);
 
@@ -109,16 +111,16 @@ export class Renderer {
       });
     }
 
-    // 5. 6x2 Vertical-Filling Garage (6 upper selectable, 6 lower inactive preview)
+    // 5. Dynamic garageCols x 2 Vertical-Filling Garage
     const queueTop = slotsTop + slotH + Math.max(10, Math.round(height * 0.015));
     const gGapX = 6;
     const gGapY = 6;
-    const gW = Math.floor((maxBoardW - gGapX * 5) / 6);
+    const gW = Math.min(64, Math.floor((maxBoardW - gGapX * (garageCols - 1)) / garageCols));
     const gH = Math.min(gW, Math.max(44, Math.round(height * 0.076)));
-    const gStartX = Math.round((width - (gW * 6 + gGapX * 5)) / 2);
+    const gStartX = Math.round((width - (gW * garageCols + gGapX * (garageCols - 1))) / 2);
     const queueTopRects: Rect[] = [];
     const queueBottomRects: Rect[] = [];
-    for (let c = 0; c < 6; c++) {
+    for (let c = 0; c < garageCols; c++) {
       const x = gStartX + c * (gW + gGapX);
       queueTopRects.push({ x, y: queueTop, w: gW, h: gH });
       queueBottomRects.push({ x, y: queueTop + gH + gGapY, w: gW, h: gH });
@@ -374,9 +376,15 @@ export class Renderer {
       ctx.fill();
     }
 
-    // Active sweeping magnet on the rail
-    if (state.sweepingMagnet) {
-      const m = state.sweepingMagnet;
+    // Active sweep range highlight [minCol..maxCol]
+    const { minCol, maxCol } = state.activeColBounds;
+    const activeLeft = layout.gridOriginX + minCol * layout.cellSize;
+    const activeRight = layout.gridOriginX + (maxCol + 1) * layout.cellSize;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(activeLeft, layout.railY - 5, Math.max(4, activeRight - activeLeft), 10);
+
+    // Active sweeping magnets on the rail
+    for (const m of state.sweepingMagnets) {
       const pos = this.getRailMagnetPos(layout, m.railCol);
       const colStyle = BEAD_COLORS[m.colorId];
       const pulse = 0.5 + 0.5 * Math.sin(state.pulseTime * 8);
@@ -440,7 +448,7 @@ export class Renderer {
       const isParkedReady =
         mag !== null &&
         mag.state === 'parked' &&
-        state.sweepingMagnet === null &&
+        state.sweepingMagnets.length === 0 &&
         state.exposedBottomColors.has(mag.colorId);
 
       ctx.save();
@@ -575,9 +583,9 @@ export class Renderer {
   }
 
   private renderQueue(ctx: CanvasRenderingContext2D, layout: LayoutMetrics, state: RenderState): void {
-    const hasFreeSlot = state.activeSlots.some((s) => s === null);
+    const canPick = state.sweepingMagnets.length === 0 && state.activeSlots.some((s) => s === null);
 
-    for (let c = 0; c < 6; c++) {
+    for (let c = 0; c < layout.queueTopRects.length; c++) {
       const topR = layout.queueTopRects[c];
       const botR = layout.queueBottomRects[c];
       const colQueue = state.queueColumns[c] ?? [];
@@ -586,8 +594,8 @@ export class Renderer {
       ctx.save();
       ctx.fillStyle = 'rgba(20, 34, 48, 0.62)';
       ctx.strokeStyle =
-        hasFreeSlot && colQueue.length > 0 ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = hasFreeSlot && colQueue.length > 0 ? 1.8 : 1.2;
+        canPick && colQueue.length > 0 ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = canPick && colQueue.length > 0 ? 1.8 : 1.2;
       ctx.beginPath();
       ctx.roundRect(topR.x, topR.y, topR.w, topR.h, 10);
       ctx.fill();
@@ -617,7 +625,7 @@ export class Renderer {
       const topMag = colQueue[0];
       if (topMag) {
         ctx.save();
-        if (!hasFreeSlot) ctx.globalAlpha = 0.6;
+        if (!canPick) ctx.globalAlpha = 0.6;
         this.drawHorseshoeMagnet(
           ctx,
           topR.x + topR.w / 2,
@@ -681,8 +689,9 @@ export class Renderer {
     for (const fb of state.flyingBeads) {
       let targetX = fb.targetX;
       let targetY = fb.targetY;
-      if (state.sweepingMagnet && state.sweepingMagnet.id === fb.magnetId) {
-        const livePos = this.getRailMagnetPos(layout, state.sweepingMagnet.railCol);
+      const liveMag = state.sweepingMagnets.find((m) => m.id === fb.magnetId);
+      if (liveMag) {
+        const livePos = this.getRailMagnetPos(layout, liveMag.railCol);
         targetX = livePos.x;
         targetY = livePos.y - 6;
       }

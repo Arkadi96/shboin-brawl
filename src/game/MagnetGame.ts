@@ -24,9 +24,9 @@ export class MagnetGame {
   private level!: LevelConfig;
   private grid: Array<Array<Bead | null>> = [];
   private activeSlots: Array<MagnetData | null> = [null, null, null, null];
-  private sweepingMagnet: MagnetData | null = null;
+  private sweepingMagnets: MagnetData[] = [];
   private completingMagnets: MagnetData[] = [];
-  private queueColumns: MagnetData[][] = [[], [], [], [], [], []];
+  private queueColumns: MagnetData[][] = [];
   private flyingBeads: FlyingBead[] = [];
   private sparkles: Sparkle[] = [];
 
@@ -36,10 +36,10 @@ export class MagnetGame {
   private score = 0;
   private status: GameStatus = 'playing';
   private devMode = false;
-  private pulledThisPass = 0;
-  private visitedCols = new Set<number>();
+  private pulledByMagnet = new Map<number, number>();
+  private visitedByMagnet = new Map<number, Set<number>>();
   private pulseTime = 0;
-  private colShiftAnim: number[] = [0, 0, 0, 0, 0, 0];
+  private colShiftAnim: number[] = [];
 
   private rafId = 0;
   private lastTime = performance.now();
@@ -88,21 +88,22 @@ export class MagnetGame {
     }
 
     const gen = generateExactMagnetQueue(this.level);
-    this.queueColumns = Array.from({ length: 6 }, () => []);
+    const gCols = this.level.garageCols;
+    this.queueColumns = Array.from({ length: gCols }, () => []);
     gen.queue.forEach((m, i) => {
-      this.queueColumns[i % 6].push(m);
+      this.queueColumns[i % gCols].push(m);
     });
     this.totalsByColor = gen.totalsByColor;
     this.collectedByColor = createColorRecord(0);
 
     this.activeSlots = Array<MagnetData | null>(this.level.slotCount).fill(null);
-    this.sweepingMagnet = null;
+    this.sweepingMagnets = [];
     this.completingMagnets = [];
     this.flyingBeads = [];
     this.sparkles = [];
-    this.pulledThisPass = 0;
-    this.visitedCols.clear();
-    this.colShiftAnim = [0, 0, 0, 0, 0, 0];
+    this.pulledByMagnet.clear();
+    this.visitedByMagnet.clear();
+    this.colShiftAnim = Array<number>(gCols).fill(0);
     this.status = 'playing';
     if (index === 0) this.score = 0;
 
@@ -215,7 +216,7 @@ export class MagnetGame {
 
       if (this.status !== 'playing') return;
 
-      // 1. Tap on upper row of 6x2 Garage (only top row is selectable)
+      // 1. Tap on upper row of Garage (only top row is selectable, paused during wave)
       for (let col = 0; col < this.layout.queueTopRects.length; col++) {
         if (hitRect(x, y, this.layout.queueTopRects[col])) {
           if (this.queueColumns[col] && this.queueColumns[col].length > 0) {
@@ -225,20 +226,62 @@ export class MagnetGame {
         }
       }
 
-      // 2. Tap on Parked magnet in Active Slots to send it onto the rail when free
+      // 2. Tap on Parked magnet in Active Slots to sweep when rail is idle
       for (let i = 0; i < this.layout.slotRects.length; i++) {
         if (hitRect(x, y, this.layout.slotRects[i])) {
           const mag = this.activeSlots[i];
-          if (!this.sweepingMagnet && mag && mag.state === 'parked') {
+          if (this.sweepingMagnets.length === 0 && mag && mag.state === 'parked') {
             const exposed = this.getExposedBottomColors();
             if (exposed.has(mag.colorId)) {
-              this.startSweep(mag);
+              this.startWaveTurn([mag]);
             }
           }
           return;
         }
       }
     });
+  }
+
+  private getActiveColumnBounds(): { minCol: number; maxCol: number } {
+    let minCol = this.level.cols;
+    let maxCol = -1;
+    for (let c = 0; c < this.level.cols; c++) {
+      for (let r = 0; r < this.level.rows; r++) {
+        if (this.grid[c][r] !== null) {
+          if (c < minCol) minCol = c;
+          if (c > maxCol) maxCol = c;
+          break;
+        }
+      }
+    }
+    if (maxCol === -1) return { minCol: 0, maxCol: this.level.cols - 1 };
+    return { minCol, maxCol };
+  }
+
+  private getTotalQueuedCount(): number {
+    let total = 0;
+    for (const col of this.queueColumns) total += col.length;
+    return total;
+  }
+
+  private autoFillSingleRemainingIfReady(): void {
+    if (this.sweepingMagnets.length > 0 || this.getTotalQueuedCount() !== 1) return;
+    const emptySlotIdx = this.activeSlots.findIndex((s) => s === null);
+    if (emptySlotIdx === -1) return;
+
+    for (let c = 0; c < this.queueColumns.length; c++) {
+      if (this.queueColumns[c].length === 1) {
+        const mag = this.queueColumns[c].shift()!;
+        mag.slotIndex = emptySlotIdx;
+        mag.state = 'parked';
+        this.activeSlots[emptySlotIdx] = mag;
+        this.colShiftAnim[c] = 1;
+        this.sound.playDeploy();
+        this.startWaveTurn();
+        this.emitSnapshot();
+        return;
+      }
+    }
   }
 
   private consolidateEndGameQueue(): void {
@@ -253,16 +296,16 @@ export class MagnetGame {
     if (remainingColors.size > 2 || freeSlots < remainingColors.size) return;
 
     const firstByColor = new Map<BeadColor, MagnetData>();
+    const gCols = this.level.garageCols;
     const maxLen = Math.max(...this.queueColumns.map((col) => col.length), 0);
     for (let row = 0; row < maxLen; row++) {
-      for (let col = 0; col < 6; col++) {
+      for (let col = 0; col < gCols; col++) {
         const qm = this.queueColumns[col][row];
         if (!qm) continue;
         const existing = firstByColor.get(qm.colorId);
         if (existing) {
           existing.maxCapacity += qm.maxCapacity;
           this.queueColumns[col].splice(row, 1);
-          // Re-check same row index in this column after shift
           col--;
         } else {
           firstByColor.set(qm.colorId, qm);
@@ -272,6 +315,7 @@ export class MagnetGame {
   }
 
   private tryDeployFromColumn(col: number): void {
+    if (this.sweepingMagnets.length > 0) return;
     const emptySlotIdx = this.activeSlots.findIndex((s) => s === null);
     if (emptySlotIdx === -1) return;
 
@@ -279,27 +323,46 @@ export class MagnetGame {
     if (!mag) return;
 
     mag.slotIndex = emptySlotIdx;
+    mag.state = 'parked';
     this.activeSlots[emptySlotIdx] = mag;
     this.colShiftAnim[col] = 1;
     this.sound.playDeploy();
 
-    if (!this.sweepingMagnet) {
-      this.startSweep(mag);
-    } else {
-      // Stage in free slot without interrupting the active rail magnet
-      mag.state = 'parked';
-    }
     this.consolidateEndGameQueue();
+
+    const allFilled = this.activeSlots.every((s) => s !== null);
+    const queuedLeft = this.getTotalQueuedCount();
+    if (allFilled || queuedLeft === 0) {
+      this.startWaveTurn();
+    } else if (queuedLeft === 1) {
+      this.autoFillSingleRemainingIfReady();
+    }
     this.emitSnapshot();
   }
 
-  private startSweep(mag: MagnetData): void {
-    mag.state = 'sweeping';
-    mag.railCol = 0;
-    mag.direction = 1;
-    this.sweepingMagnet = mag;
-    this.pulledThisPass = 0;
-    this.visitedCols.clear();
+  private startWaveTurn(subset?: MagnetData[]): void {
+    const magnets =
+      subset ?? this.activeSlots.filter((s): s is MagnetData => s !== null);
+    if (magnets.length === 0) return;
+
+    const { minCol, maxCol } = this.getActiveColumnBounds();
+    const k = magnets.length;
+    for (let i = 0; i < k; i++) {
+      const m = magnets[i];
+      m.state = 'sweeping';
+      if (k === 1) {
+        m.railCol = (minCol + maxCol) / 2;
+        m.direction = 1;
+      } else {
+        m.railCol = minCol + (i / (k - 1)) * (maxCol - minCol);
+        m.direction = i === k - 1 ? -1 : 1;
+      }
+      this.pulledByMagnet.set(m.id, 0);
+      this.visitedByMagnet.set(m.id, new Set<number>());
+      if (!this.sweepingMagnets.includes(m)) {
+        this.sweepingMagnets.push(m);
+      }
+    }
   }
 
   private handleResize = (): void => {
@@ -313,7 +376,8 @@ export class MagnetGame {
       h,
       this.level.cols,
       this.level.rows,
-      this.level.slotCount
+      this.level.slotCount,
+      this.level.garageCols
     );
   };
 
@@ -334,7 +398,8 @@ export class MagnetGame {
       rows: this.level.rows,
       grid: this.grid,
       activeSlots: this.activeSlots,
-      sweepingMagnet: this.sweepingMagnet,
+      sweepingMagnets: this.sweepingMagnets,
+      activeColBounds: this.getActiveColumnBounds(),
       completingMagnets: this.completingMagnets,
       queueColumns: this.queueColumns,
       flyingBeads: this.flyingBeads,
@@ -353,7 +418,7 @@ export class MagnetGame {
   private update(dtMs: number): void {
     const dtSec = dtMs / 1000;
     this.pulseTime += dtSec;
-    for (let c = 0; c < 6; c++) {
+    for (let c = 0; c < this.level.garageCols; c++) {
       if (this.colShiftAnim[c] > 0) {
         this.colShiftAnim[c] = Math.max(0, this.colShiftAnim[c] - dtSec * 5.0);
       }
@@ -374,48 +439,63 @@ export class MagnetGame {
       }
     }
 
-    // 2. Update Active Sweeping Magnet on Bottom Rail
-    if (this.sweepingMagnet) {
-      const m = this.sweepingMagnet;
-      if (m.recoil > 0) m.recoil = Math.max(0, m.recoil - dtSec * 7);
-
+    // 2. Update Active Sweeping Magnets simultaneously within [minCol, maxCol]
+    if (this.sweepingMagnets.length > 0) {
+      const { minCol, maxCol } = this.getActiveColumnBounds();
       const sweepSpeedColsPerSec = Math.max(16, this.level.cols * 1.35);
-      const prevCol = m.railCol;
-      m.railCol += m.direction * sweepSpeedColsPerSec * dtSec;
 
-      // Visit columns in order without skipping at high speed
-      const stepStart = Math.max(0, Math.min(this.level.cols - 1, Math.round(prevCol)));
-      const stepEnd = Math.max(0, Math.min(this.level.cols - 1, Math.round(m.railCol)));
-      for (let c = stepStart; m.direction === 1 ? c <= stepEnd : c >= stepEnd; c += m.direction) {
-        if (!this.visitedCols.has(c)) {
-          this.visitedCols.add(c);
-          this.processColumnAtMagnet(m, c, false);
-          if (m.currentCount >= m.maxCapacity) break;
+      for (let idx = this.sweepingMagnets.length - 1; idx >= 0; idx--) {
+        const m = this.sweepingMagnets[idx];
+        if (m.recoil > 0) m.recoil = Math.max(0, m.recoil - dtSec * 7);
+
+        if (minCol === maxCol) {
+          m.railCol = minCol;
+          this.processColumnAtMagnet(m, minCol, false);
+          if (m.currentCount >= m.maxCapacity) {
+            this.completeMagnet(m);
+          } else {
+            this.evaluateEndOfPass(m);
+          }
+          continue;
         }
-      }
 
-      // Chaotic early ejection: pull matching exposed beads 1..4 columns ahead
-      if (m.currentCount < m.maxCapacity) {
-        for (let ahead = 1; ahead <= 4; ahead++) {
-          const lookCol = stepEnd + m.direction * ahead;
-          if (lookCol < 0 || lookCol >= this.level.cols) break;
-          if (!this.visitedCols.has(lookCol) && Math.random() < 0.28) {
-            this.visitedCols.add(lookCol);
-            this.processColumnAtMagnet(m, lookCol, true);
+        const prevCol = m.railCol;
+        m.railCol += m.direction * sweepSpeedColsPerSec * dtSec;
+        const visited = this.visitedByMagnet.get(m.id) ?? new Set<number>();
+        this.visitedByMagnet.set(m.id, visited);
+
+        const stepStart = Math.max(minCol, Math.min(maxCol, Math.round(prevCol)));
+        const stepEnd = Math.max(minCol, Math.min(maxCol, Math.round(m.railCol)));
+        for (let c = stepStart; m.direction === 1 ? c <= stepEnd : c >= stepEnd; c += m.direction) {
+          if (!visited.has(c)) {
+            visited.add(c);
+            this.processColumnAtMagnet(m, c, false);
             if (m.currentCount >= m.maxCapacity) break;
           }
         }
-      }
 
-      // Magnet completes when it reaches its capacity
-      if (m.currentCount >= m.maxCapacity) {
-        this.completeMagnet(m);
-      } else if (
-        (m.direction === 1 && m.railCol >= this.level.cols - 1) ||
-        (m.direction === -1 && m.railCol <= 0)
-      ) {
-        m.railCol = m.direction === 1 ? this.level.cols - 1 : 0;
-        this.evaluateEndOfPass(m);
+        // Chaotic early ejection within active [minCol, maxCol] bounds
+        if (m.currentCount < m.maxCapacity) {
+          for (let ahead = 1; ahead <= 4; ahead++) {
+            const lookCol = stepEnd + m.direction * ahead;
+            if (lookCol < minCol || lookCol > maxCol) break;
+            if (!visited.has(lookCol) && Math.random() < 0.28) {
+              visited.add(lookCol);
+              this.processColumnAtMagnet(m, lookCol, true);
+              if (m.currentCount >= m.maxCapacity) break;
+            }
+          }
+        }
+
+        if (m.currentCount >= m.maxCapacity) {
+          this.completeMagnet(m);
+        } else if (
+          (m.direction === 1 && m.railCol >= maxCol) ||
+          (m.direction === -1 && m.railCol <= minCol)
+        ) {
+          m.railCol = m.direction === 1 ? maxCol : minCol;
+          this.evaluateEndOfPass(m);
+        }
       }
     }
 
@@ -450,9 +530,30 @@ export class MagnetGame {
       sp.y += sp.vy * dtSec;
     }
 
-    // 6. Check Win / Loss Conditions once animations settle
-    if (!this.sweepingMagnet && this.flyingBeads.length === 0) {
-      this.checkWinOrLoss();
+    // 6. Check Wave Completion, Auto-Wake, Auto-Fill Single Remaining, or Win/Loss
+    if (this.sweepingMagnets.length === 0 && this.flyingBeads.length === 0) {
+      if (this.status === 'playing') {
+        if (this.getRemainingBeadCount() === 0) {
+          this.status = 'won';
+          this.sound.playWin();
+          this.emitSnapshot();
+        } else {
+          const exposed = this.getExposedBottomColors();
+          const ready = this.activeSlots.filter(
+            (s): s is MagnetData => s !== null && s.state === 'parked' && exposed.has(s.colorId)
+          );
+          if (ready.length > 0) {
+            this.startWaveTurn(ready);
+          } else if (
+            this.getTotalQueuedCount() === 1 &&
+            this.activeSlots.some((s) => s === null)
+          ) {
+            this.autoFillSingleRemainingIfReady();
+          } else {
+            this.checkWinOrLoss();
+          }
+        }
+      }
     }
   }
 
@@ -488,7 +589,7 @@ export class MagnetGame {
     // Frozen beads crack on the first matching hit and are pulled on the next pass
     if (targetBead.frozen) {
       targetBead.frozen = false;
-      this.pulledThisPass += 1;
+      this.pulledByMagnet.set(m.id, (this.pulledByMagnet.get(m.id) ?? 0) + 1);
       m.recoil = 0.6;
       this.sound.playCrack();
       this.spawnSparkles(start.x, start.y, '#BAE6FD', 6);
@@ -498,11 +599,12 @@ export class MagnetGame {
     // Pop lowest remaining bead in this column without collapsing column individually
     this.grid[col][targetBead.row] = null;
     m.currentCount += 1;
-    this.pulledThisPass += 1;
+    const passCount = (this.pulledByMagnet.get(m.id) ?? 0) + 1;
+    this.pulledByMagnet.set(m.id, passCount);
     this.collectedByColor[m.colorId] += 1;
-    this.score += 10 + this.pulledThisPass * 2;
+    this.score += 10 + passCount * 2;
     m.recoil = 1;
-    this.sound.playClink(this.pulledThisPass);
+    this.sound.playClink(passCount);
 
     // Spawn curved Bezier flying bead into the horseshoe magnet
     const target = this.renderer.getRailMagnetPos(this.layout, m.railCol);
@@ -553,14 +655,15 @@ export class MagnetGame {
       return;
     }
 
-    if (this.pulledThisPass > 0) {
+    const pulled = this.pulledByMagnet.get(m.id) ?? 0;
+    if (pulled > 0) {
       m.direction = m.direction === 1 ? -1 : 1;
-      this.pulledThisPass = 0;
-      this.visitedCols.clear();
+      this.pulledByMagnet.set(m.id, 0);
+      this.visitedByMagnet.get(m.id)?.clear();
     } else {
       m.state = 'parked';
-      this.sweepingMagnet = null;
-      this.wakeParkedMagnetIfPossible();
+      const idx = this.sweepingMagnets.indexOf(m);
+      if (idx !== -1) this.sweepingMagnets.splice(idx, 1);
       this.emitSnapshot();
     }
   }
@@ -573,25 +676,15 @@ export class MagnetGame {
       this.activeSlots[m.slotIndex] = null;
       m.slotIndex = null;
     }
-    this.sweepingMagnet = null;
+    const idx = this.sweepingMagnets.indexOf(m);
+    if (idx !== -1) this.sweepingMagnets.splice(idx, 1);
+    this.pulledByMagnet.delete(m.id);
+    this.visitedByMagnet.delete(m.id);
     this.completingMagnets.push(m);
     this.sound.playComplete();
 
-    // Consolidate end-game queue and auto-wake any parked magnet whose color is exposed
     this.consolidateEndGameQueue();
-    this.wakeParkedMagnetIfPossible();
     this.emitSnapshot();
-  }
-
-  private wakeParkedMagnetIfPossible(): void {
-    if (this.sweepingMagnet) return;
-    const exposed = this.getExposedBottomColors();
-    for (const slotMag of this.activeSlots) {
-      if (slotMag && slotMag.state === 'parked' && exposed.has(slotMag.colorId)) {
-        this.startSweep(slotMag);
-        return;
-      }
-    }
   }
 
   private checkWinOrLoss(): void {

@@ -62,6 +62,7 @@ export interface LevelConfig {
   rows: number;
   splitSize: number;
   slotCount: number;
+  garageCols: number;
   featureTag?: string;
   grid: Array<Array<CellSpec | null>>; // [col][row], row 0 = bottom
 }
