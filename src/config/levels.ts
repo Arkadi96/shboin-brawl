@@ -107,16 +107,16 @@ const LEVEL_4_ART = [
   'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
   'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
   'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
+  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
+  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
+  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
   'GGGGGGGGGGGGGYYYYYYGGGGGGGGGGGGG',
-  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG',
-  'GGGGGGGGGTTTGGGGGGGGTTTGGGGGGGGG',
-  'GGGGGGGGTTTTTGGGGGGTTTTTGGGGGGGG',
-  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG',
-  'GGRRGGGGGGGGGGGGGGGGGGGGGGGGRRGG',
-  'GGRRGGGGPPPGGGGGGGGGGPPPGGGGRRGG',
-  'GGGGGGGGPPPGGGGGGGGGGPPPGGGGGGGG',
-  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG',
-  'RRRRBBBBYYYYTTTTPPPPGGGGGGGGGGGG',
+  'GGGGGGGGGGGGYYYYYYYYGGGGGGGGGGGG',
+  'GGRRGGGGGGGGYYYYYYYYGGGGGGGGRRGG',
+  'GGRRRGGGGGGGYYYYYYYYGGGGGGGRRRGG',
+  'GGGGGGGGGGGGYYYYYYYYGGGGGGGGGGGG',
+  'GGGGGRRGGGGGYYYYYYYYGGGGGRRGGGGG',
+  'GGGGGGGGGGGGYYYYYYYYGGGGGGGGGGGG',
 ];
 
 export const LEVELS: LevelConfig[] = [
@@ -152,7 +152,7 @@ export const LEVELS: LevelConfig[] = [
     name: 'Castle Sunset',
     cols: 32,
     rows: 32,
-    splitSize: 55,
+    splitSize: 40,
     slotCount: 4,
     grid: parseArt(LEVEL_4_ART),
   },
@@ -211,37 +211,108 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     }
   }
 
-  // Order colors with bottom-row colors first, then interleave round-robin
-  const orderedColors = [...COLOR_ORDER].sort((a, b) => {
-    const aBot = bottomColors.has(a) ? 0 : 1;
-    const bBot = bottomColors.has(b) ? 0 : 1;
-    return aBot - bBot;
-  });
+  // Simulate bottom-up sweeping so the generated queue is always solvable
+  const simGrid: Array<Array<BeadColor | null>> = level.grid.map((col) => [...col]);
+  const simParked: Array<{ color: BeadColor; remaining: number }> = [];
+
+  const getSimLowestRow = (g: Array<Array<BeadColor | null>>, col: number): number => {
+    for (let r = 0; r < level.rows; r++) {
+      if (g[col][r] !== null) return r;
+    }
+    return -1;
+  };
+
+  const applySweep = (
+    g: Array<Array<BeadColor | null>>,
+    color: BeadColor,
+    cap: number
+  ): number => {
+    let pulled = 0;
+    while (pulled < cap) {
+      let pulledThisPass = 0;
+      for (let c = 0; c < level.cols && pulled < cap; c++) {
+        const r = getSimLowestRow(g, c);
+        if (r !== -1 && g[c][r] === color) {
+          g[c][r] = null;
+          pulled += 1;
+          pulledThisPass += 1;
+        }
+      }
+      if (pulledThisPass === 0) break;
+    }
+    return pulled;
+  };
+
+  const dryRunPull = (color: BeadColor, cap: number): number => {
+    const clone = simGrid.map((col) => [...col]);
+    return applySweep(clone, color, cap);
+  };
+
+  const drainParked = (): void => {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = simParked.length - 1; i >= 0; i--) {
+        const pm = simParked[i];
+        const pulled = applySweep(simGrid, pm.color, pm.remaining);
+        if (pulled > 0) {
+          pm.remaining -= pulled;
+          changed = true;
+          if (pm.remaining <= 0) {
+            simParked.splice(i, 1);
+          }
+        }
+      }
+    }
+  };
 
   const queue: MagnetData[] = [];
   let nextId = 1;
-  let added = true;
-  while (added) {
-    added = false;
-    for (const color of orderedColors) {
-      const cap = buckets[color].shift();
-      if (cap !== undefined) {
-        queue.push({
-          id: nextId++,
-          colorId: color,
-          maxCapacity: cap,
-          currentCount: 0,
-          state: 'queued',
-          slotIndex: null,
-          railCol: 0,
-          direction: 1,
-          recoil: 0,
-          flashMs: 0,
-          completeProgress: 0,
-        });
-        added = true;
+
+  while (COLOR_ORDER.some((c) => buckets[c].length > 0)) {
+    let bestColor: BeadColor | null = null;
+    let bestCompletes = false;
+    let bestPulled = -1;
+
+    for (const color of COLOR_ORDER) {
+      if (buckets[color].length === 0) continue;
+      const cap = buckets[color][0];
+      const pulled = dryRunPull(color, cap);
+      const completes = pulled >= cap;
+
+      if (
+        bestColor === null ||
+        (completes && !bestCompletes) ||
+        (completes === bestCompletes && pulled > bestPulled)
+      ) {
+        bestColor = color;
+        bestCompletes = completes;
+        bestPulled = pulled;
       }
     }
+
+    if (bestColor === null) break;
+
+    const cap = buckets[bestColor].shift()!;
+    queue.push({
+      id: nextId++,
+      colorId: bestColor,
+      maxCapacity: cap,
+      currentCount: 0,
+      state: 'queued',
+      slotIndex: null,
+      railCol: 0,
+      direction: 1,
+      recoil: 0,
+      flashMs: 0,
+      completeProgress: 0,
+    });
+
+    const actual = applySweep(simGrid, bestColor, cap);
+    if (actual < cap) {
+      simParked.push({ color: bestColor, remaining: cap - actual });
+    }
+    drainParked();
   }
 
   return { queue, totalsByColor };
