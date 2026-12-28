@@ -38,6 +38,8 @@ export class MagnetGame {
   private devMode = false;
   private pulledByMagnet = new Map<number, number>();
   private visitedByMagnet = new Map<number, Set<number>>();
+  private partialFirstPass = new Set<number>();
+  private waveRunning = false;
   private pulseTime = 0;
   private colShiftAnim: number[] = [];
 
@@ -103,6 +105,8 @@ export class MagnetGame {
     this.sparkles = [];
     this.pulledByMagnet.clear();
     this.visitedByMagnet.clear();
+    this.partialFirstPass.clear();
+    this.waveRunning = false;
     this.colShiftAnim = Array<number>(gCols).fill(0);
     this.status = 'playing';
     if (index === 0) this.score = 0;
@@ -225,20 +229,6 @@ export class MagnetGame {
           return;
         }
       }
-
-      // 2. Tap on Parked magnet in Active Slots to sweep when rail is idle
-      for (let i = 0; i < this.layout.slotRects.length; i++) {
-        if (hitRect(x, y, this.layout.slotRects[i])) {
-          const mag = this.activeSlots[i];
-          if (this.sweepingMagnets.length === 0 && mag && mag.state === 'parked') {
-            const exposed = this.getExposedBottomColors();
-            if (exposed.has(mag.colorId)) {
-              this.startWaveTurn([mag]);
-            }
-          }
-          return;
-        }
-      }
     });
   }
 
@@ -265,7 +255,7 @@ export class MagnetGame {
   }
 
   private autoFillSingleRemainingIfReady(): void {
-    if (this.sweepingMagnets.length > 0 || this.getTotalQueuedCount() !== 1) return;
+    if (this.waveRunning || this.getTotalQueuedCount() !== 1) return;
     const emptySlotIdx = this.activeSlots.findIndex((s) => s === null);
     if (emptySlotIdx === -1) return;
 
@@ -315,7 +305,7 @@ export class MagnetGame {
   }
 
   private tryDeployFromColumn(col: number): void {
-    if (this.sweepingMagnets.length > 0) return;
+    if (this.waveRunning) return;
     const emptySlotIdx = this.activeSlots.findIndex((s) => s === null);
     if (emptySlotIdx === -1) return;
 
@@ -345,17 +335,23 @@ export class MagnetGame {
       subset ?? this.activeSlots.filter((s): s is MagnetData => s !== null);
     if (magnets.length === 0) return;
 
+    this.waveRunning = true;
     const { minCol, maxCol } = this.getActiveColumnBounds();
     const k = magnets.length;
     for (let i = 0; i < k; i++) {
       const m = magnets[i];
       m.state = 'sweeping';
       if (k === 1) {
-        m.railCol = (minCol + maxCol) / 2;
+        m.railCol = minCol;
         m.direction = 1;
       } else {
         m.railCol = minCol + (i / (k - 1)) * (maxCol - minCol);
         m.direction = i === k - 1 ? -1 : 1;
+      }
+      if (minCol < maxCol && m.railCol > minCol && m.railCol < maxCol) {
+        this.partialFirstPass.add(m.id);
+      } else {
+        this.partialFirstPass.delete(m.id);
       }
       this.pulledByMagnet.set(m.id, 0);
       this.visitedByMagnet.set(m.id, new Set<number>());
@@ -530,10 +526,11 @@ export class MagnetGame {
       sp.y += sp.vy * dtSec;
     }
 
-    // 6. Check Wave Completion, Auto-Wake, Auto-Fill Single Remaining, or Win/Loss
-    if (this.sweepingMagnets.length === 0 && this.flyingBeads.length === 0) {
+    // 6. Check Wave Continuation, End-of-Wave, Auto-Fill Single Remaining, or Win/Loss
+    if (this.waveRunning && this.sweepingMagnets.length === 0 && this.flyingBeads.length === 0) {
       if (this.status === 'playing') {
         if (this.getRemainingBeadCount() === 0) {
+          this.waveRunning = false;
           this.status = 'won';
           this.sound.playWin();
           this.emitSnapshot();
@@ -544,13 +541,16 @@ export class MagnetGame {
           );
           if (ready.length > 0) {
             this.startWaveTurn(ready);
-          } else if (
-            this.getTotalQueuedCount() === 1 &&
-            this.activeSlots.some((s) => s === null)
-          ) {
-            this.autoFillSingleRemainingIfReady();
           } else {
-            this.checkWinOrLoss();
+            this.waveRunning = false;
+            if (
+              this.getTotalQueuedCount() === 1 &&
+              this.activeSlots.some((s) => s === null)
+            ) {
+              this.autoFillSingleRemainingIfReady();
+            } else {
+              this.checkWinOrLoss();
+            }
           }
         }
       }
@@ -656,7 +656,8 @@ export class MagnetGame {
     }
 
     const pulled = this.pulledByMagnet.get(m.id) ?? 0;
-    if (pulled > 0) {
+    if (pulled > 0 || this.partialFirstPass.has(m.id)) {
+      this.partialFirstPass.delete(m.id);
       m.direction = m.direction === 1 ? -1 : 1;
       this.pulledByMagnet.set(m.id, 0);
       this.visitedByMagnet.get(m.id)?.clear();
@@ -680,6 +681,7 @@ export class MagnetGame {
     if (idx !== -1) this.sweepingMagnets.splice(idx, 1);
     this.pulledByMagnet.delete(m.id);
     this.visitedByMagnet.delete(m.id);
+    this.partialFirstPass.delete(m.id);
     this.completingMagnets.push(m);
     this.sound.playComplete();
 
