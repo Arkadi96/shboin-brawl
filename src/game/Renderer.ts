@@ -22,6 +22,7 @@ export interface LayoutMetrics {
   railRight: number;
   slotRects: Rect[];
   queueRects: Rect[];
+  zumaTrackRect: Rect;
 }
 
 export interface RenderState {
@@ -41,6 +42,7 @@ export interface RenderState {
   exposedBottomColors: Set<BeadColor>;
   pulseTime: number;
   devMode: boolean;
+  queueShiftAnim: number;
 }
 
 export class Renderer {
@@ -69,9 +71,9 @@ export class Renderer {
       h: pauseSize,
     };
 
-    // 2. Playable Grid Board (~50% height)
+    // 2. Playable Grid Board (~45% height)
     const boardTop = hudH + 6;
-    const maxBoardH = Math.round(height * 0.49);
+    const maxBoardH = Math.round(height * 0.45);
     const maxBoardW = width - padX * 2;
     const cellSize = Math.floor(Math.min((maxBoardW - 16) / cols, (maxBoardH - 16) / rows));
     const gridW = cellSize * cols;
@@ -86,16 +88,16 @@ export class Renderer {
       h: gridH + 16,
     };
 
-    // 3. Horizontal Sweeping Rail (~10% height)
-    const railY = boardRect.y + boardRect.h + Math.max(30, Math.round(height * 0.048));
+    // 3. Horizontal Sweeping Rail
+    const railY = boardRect.y + boardRect.h + Math.max(26, Math.round(height * 0.042));
     const railLeft = boardRect.x;
     const railRight = boardRect.x + boardRect.w;
 
-    // 4. Active Slots Row (~15% height)
-    const slotsTop = railY + Math.max(36, Math.round(height * 0.055));
+    // 4. Active Slots Row
+    const slotsTop = railY + Math.max(30, Math.round(height * 0.048));
     const slotGap = 10;
     const slotW = Math.floor((maxBoardW - slotGap * (slotCount - 1)) / slotCount);
-    const slotH = Math.min(82, Math.max(62, Math.round(height * 0.115)));
+    const slotH = Math.min(76, Math.max(58, Math.round(height * 0.105)));
     const slotsStartX = Math.round((width - (slotW * slotCount + slotGap * (slotCount - 1))) / 2);
     const slotRects: Rect[] = [];
     for (let i = 0; i < slotCount; i++) {
@@ -107,10 +109,10 @@ export class Renderer {
       });
     }
 
-    // 5. Magnet Queue (~15% height)
-    const queueTop = slotsTop + slotH + Math.max(16, Math.round(height * 0.025));
+    // 5. Magnet Garage (4 selectable slots) + Zuma Upcoming Track
+    const queueTop = slotsTop + slotH + Math.max(12, Math.round(height * 0.018));
     const queueCount = 4;
-    const qSize = Math.min(slotW - 4, Math.max(52, Math.round(height * 0.09)));
+    const qSize = Math.min(slotW - 4, Math.max(48, Math.round(height * 0.082)));
     const qGap = 12;
     const qStartX = Math.round((width - (qSize * queueCount + qGap * (queueCount - 1))) / 2);
     const queueRects: Rect[] = [];
@@ -122,6 +124,13 @@ export class Renderer {
         h: qSize,
       });
     }
+
+    const zumaTrackRect: Rect = {
+      x: boardRect.x,
+      y: queueTop + qSize + 10,
+      w: boardRect.w,
+      h: 28,
+    };
 
     return {
       width,
@@ -137,6 +146,7 @@ export class Renderer {
       railRight,
       slotRects,
       queueRects,
+      zumaTrackRect,
     };
   }
 
@@ -300,6 +310,17 @@ export class Renderer {
       ctx.stroke();
     }
 
+    // Subtle vertical pull-beam highlight on the column directly above the active magnet
+    if (state.sweepingMagnet) {
+      const activeCol = Math.max(0, Math.min(state.cols - 1, Math.round(state.sweepingMagnet.railCol)));
+      const colX = layout.gridOriginX + activeCol * layout.cellSize;
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = BEAD_COLORS[state.sweepingMagnet.colorId].light;
+      ctx.fillRect(colX, layout.gridOriginY, layout.cellSize, gridH);
+      ctx.restore();
+    }
+
     // Draw beads
     const radius = Math.max(2.5, layout.cellSize * 0.41);
     for (let c = 0; c < state.cols; c++) {
@@ -433,7 +454,6 @@ export class Renderer {
       const isParkedReady =
         mag !== null &&
         mag.state === 'parked' &&
-        state.sweepingMagnet === null &&
         state.exposedBottomColors.has(mag.colorId);
 
       ctx.save();
@@ -481,7 +501,7 @@ export class Renderer {
           ctx.fillStyle = BEAD_COLORS[mag.colorId].light;
           ctx.font = '800 9px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(`SWEEPING: ${mag.currentCount}/${mag.maxCapacity}`, cx, r.y + r.h - 7);
+          ctx.fillText('TAP TO PARK', cx, r.y + r.h - 7);
         } else {
           this.drawHorseshoeMagnet(
             ctx,
@@ -508,47 +528,169 @@ export class Renderer {
   }
 
   private renderQueue(ctx: CanvasRenderingContext2D, layout: LayoutMetrics, state: RenderState): void {
+    const hasFreeSlot = state.activeSlots.some((s) => s === null);
     const visibleCount = Math.min(layout.queueRects.length, state.queue.length);
-    for (let i = 0; i < visibleCount; i++) {
-      const r = layout.queueRects[i];
-      const mag = state.queue[i];
-      const cx = r.x + r.w / 2;
-      const cy = r.y + r.h / 2;
 
+    // Draw garage frames
+    for (let i = 0; i < layout.queueRects.length; i++) {
+      const r = layout.queueRects[i];
       ctx.save();
       ctx.fillStyle = 'rgba(20, 34, 48, 0.55)';
-      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle =
+        hasFreeSlot && i < visibleCount ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = hasFreeSlot && i < visibleCount ? 1.8 : 1.5;
       ctx.beginPath();
       ctx.roundRect(r.x, r.y, r.w, r.h, 12);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
-
-      this.drawHorseshoeMagnet(
-        ctx,
-        cx,
-        cy,
-        r.w * 0.31,
-        mag.colorId,
-        `${mag.maxCapacity}`,
-        0,
-        mag.maxCapacity,
-        false
-      );
     }
 
-    if (state.queue.length > layout.queueRects.length) {
-      const last = layout.queueRects[layout.queueRects.length - 1];
-      ctx.fillStyle = '#9FB3C8';
-      ctx.font = '800 11px system-ui, sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(
-        `+${state.queue.length - layout.queueRects.length} more`,
-        last.x + last.w,
-        last.y + last.h + 15
-      );
+    // Clip and draw magnets sliding left on queue shift
+    if (visibleCount > 0 && layout.queueRects.length > 0) {
+      const firstR = layout.queueRects[0];
+      const lastR = layout.queueRects[layout.queueRects.length - 1];
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(firstR.x - 4, firstR.y - 4, lastR.x + lastR.w - firstR.x + 8, firstR.h + 8);
+      ctx.clip();
+
+      if (!hasFreeSlot) ctx.globalAlpha = 0.6;
+      for (let i = 0; i < visibleCount; i++) {
+        const r = layout.queueRects[i];
+        const mag = state.queue[i];
+        const shiftX = state.queueShiftAnim * (r.w + 12);
+        const cx = r.x + r.w / 2 + shiftX;
+        const cy = r.y + r.h / 2;
+
+        this.drawHorseshoeMagnet(
+          ctx,
+          cx,
+          cy,
+          r.w * 0.31,
+          mag.colorId,
+          `${mag.maxCapacity}`,
+          0,
+          mag.maxCapacity,
+          false
+        );
+      }
+      ctx.restore();
     }
+
+    this.renderZumaTrack(ctx, layout, state);
+  }
+
+  private renderZumaTrack(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState
+  ): void {
+    const tr = layout.zumaTrackRect;
+    const trackCy = tr.y + tr.h / 2;
+    const lastGarage = layout.queueRects[layout.queueRects.length - 1];
+    const mouthX = lastGarage ? lastGarage.x + lastGarage.w / 2 : tr.x + tr.w - 24;
+
+    ctx.save();
+    // Curved feed-chute elbow from track up into the 4th garage slot
+    if (lastGarage) {
+      ctx.strokeStyle = '#3D556E';
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(mouthX - 18, trackCy);
+      ctx.quadraticCurveTo(mouthX, trackCy, mouthX, lastGarage.y + lastGarage.h + 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#162433';
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.moveTo(mouthX - 18, trackCy);
+      ctx.quadraticCurveTo(mouthX, trackCy, mouthX, lastGarage.y + lastGarage.h + 2);
+      ctx.stroke();
+    }
+
+    // Recessed Zuma groove bar
+    ctx.fillStyle = '#162433';
+    ctx.strokeStyle = '#3D556E';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(tr.x, tr.y, tr.w, tr.h, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle directional chevrons along the groove
+    ctx.fillStyle = 'rgba(159, 179, 200, 0.25)';
+    ctx.font = '800 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let cx = tr.x + 24; cx < mouthX - 16; cx += 28) {
+      ctx.fillText('▸', cx, trackCy + 0.5);
+    }
+
+    const upcoming = state.queue.slice(layout.queueRects.length);
+    if (upcoming.length === 0) {
+      ctx.fillStyle = 'rgba(159, 179, 200, 0.42)';
+      ctx.font = '700 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('QUEUE EMPTY', tr.x + tr.w / 2, trackCy + 0.5);
+      ctx.restore();
+      return;
+    }
+
+    const ballR = 9.5;
+    const spacing = ballR * 2 + 4;
+    const tailLimitX = tr.x + 30;
+    const maxBalls = Math.max(1, Math.floor((mouthX - tailLimitX) / spacing) + 1);
+    const shownCount = Math.min(upcoming.length, maxBalls);
+    const rollShift = state.queueShiftAnim * spacing;
+
+    for (let i = shownCount - 1; i >= 0; i--) {
+      const mag = upcoming[i];
+      const bx = mouthX - i * spacing + rollShift;
+      if (bx < tr.x + 12 || bx > tr.x + tr.w - 8) continue;
+
+      if (i === 0) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(bx, trackCy, ballR + 2.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      this.drawGlossyBead(ctx, bx, trackCy, ballR, mag.colorId);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = 'rgba(16, 28, 40, 0.9)';
+      ctx.lineWidth = 2.5;
+      ctx.font = '800 9px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const label = `${mag.maxCapacity}`;
+      ctx.strokeText(label, bx, trackCy + 0.5);
+      ctx.fillText(label, bx, trackCy + 0.5);
+    }
+
+    if (upcoming.length > shownCount) {
+      const extra = upcoming.length - shownCount;
+      const pillX = tr.x + 6;
+      const pillY = trackCy - 9;
+      ctx.fillStyle = '#24384C';
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, 28, 18, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#E8EEF2';
+      ctx.font = '800 9px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`+${extra}`, pillX + 14, trackCy + 0.5);
+    }
+
+    ctx.restore();
   }
 
   private renderFlyingBeadsAndSparkles(

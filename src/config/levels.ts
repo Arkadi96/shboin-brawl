@@ -83,40 +83,40 @@ const LEVEL_3_ART = [
   'RRRRRRRRRRRRRRRR',
 ];
 
-// Level 4: 32x32 Castle Sunset (6 colors, high density)
+// Level 4: 32x32 Holiday Bell (6 colors with empty surrounding spaces)
 const LEVEL_4_ART = [
-  'PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP',
-  'PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP',
-  'PPPPPYYYYPPPPPPPPPPPPPPPPPPPPPPP',
-  'PPPPYYYYYYPPPPPPPPPPPPPPPPPPPPPP',
-  'PPPPYYYYYYPPPPPPPPPTTTTTPPPPPPPP',
-  'PPPPPYYYYPPPPTTTTTTTPPPPPPPTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTRRTTTTTTTTTTTTTTTTTTRRTTTTT',
-  'TTTTRRRRTTTTTTTTTTTTTTTTRRRRTTTT',
-  'TTTRRRRRRTTTTTTTTTTTTTTRRRRRRTTT',
-  'TTBBBBBBBBTTTTTTTTTTTTBBBBBBBBTT',
-  'TTBBYBBYBBTTBBTBBTBBTTBBYBBYBBTT',
-  'TTBBBBBBBBBBBBBBBBBBBBBBBBBBBBTT',
-  'TTBBBBBBBBBBBBRRRRBBBBBBBBBBBBTT',
-  'TTBBYBBYBBBBBBRRRRBBBBBBYBBYBBTT',
-  'TTBBBBBBBBBBBBRRRRBBBBBBBBBBBBTT',
-  'TTBBBBBBBBBBRRRRRRRRBBBBBBBBBBTT',
-  'TTBBBBBBBBBBBBBBBBBBBBBBBBBBBBTT',
-  'TTBBYBBYBBBBBBYYYYBBBBBBYBBYBBTT',
-  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
-  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
-  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
-  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
-  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
-  'TTBBBBBBBBBBBYYYYYYBBBBBBBBBBBTT',
-  'GGGGGGGGGGGGGYYYYYYGGGGGGGGGGGGG',
-  'GGGGGGGGGGGGYYYYYYYYGGGGGGGGGGGG',
-  'GGRRGGGGGGGGYYYYYYYYGGGGGGGGRRGG',
-  'GGRRRGGGGGGGYYYYYYYYGGGGGGGRRRGG',
-  'GGGGGGGGGGGGYYYYYYYYGGGGGGGGGGGG',
-  'GGGGGRRGGGGGYYYYYYYYGGGGGRRGGGGG',
-  'GGGGGGGGGGGGYYYYYYYYGGGGGGGGGGGG',
+  '..............YYYY..............',
+  '.............YY..YY.............',
+  '.............YY..YY.............',
+  '..............YYYY..............',
+  '.........RRRR..YY..RRRR.........',
+  '.......RRRRRR.PPPP.RRRRRR.......',
+  '........GGGG.RRRRRR.GGGG........',
+  '.........GGG.RRRRRR.GGG.........',
+  '...........YYYYYYYYYY...........',
+  '..........PPPPPPPPPPPP..........',
+  '.........PPPPPPPPPPPPPP.........',
+  '........GGGGGGGGGGGGGGGG........',
+  '........GGGGGGGGGGGGGGGG........',
+  '.......TTTTTTTTTTTTTTTTTT.......',
+  '.......TTTTTTTTTTTTTTTTTT.......',
+  '......BBBBBBBBBBBBBBBBBBBB......',
+  '......BBBBBBBBBBBBBBBBBBBB......',
+  '.....YYYYYYYYYYYYYYYYYYYYYY.....',
+  '.....YYYYYYYYYYYYYYYYYYYYYY.....',
+  '....PPPPPPPPPPPPPPPPPPPPPPPP....',
+  '....PPPPPPPPPPPPPPPPPPPPPPPP....',
+  '...GGGGGGGGGGGGGGGGGGGGGGGGGG...',
+  '...GGGGGGGGGGGGGGGGGGGGGGGGGG...',
+  '..TTTTTTTTTTTTTTTTTTTTTTTTTTTT..',
+  '..TTTTTTTTTTTTTTTTTTTTTTTTTTTT..',
+  '..BBBBBBBBBBBBBBBBBBBBBBBBBBBB..',
+  '..BBBBBBBBBBBBBBBBBBBBBBBBBBBB..',
+  '.RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR.',
+  '.RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR.',
+  '...........YYYYYYYYYY...........',
+  '...........YYYYYYYYYY...........',
+  '...........YYYYYYYYYY...........',
 ];
 
 export const LEVELS: LevelConfig[] = [
@@ -149,10 +149,10 @@ export const LEVELS: LevelConfig[] = [
   },
   {
     id: 4,
-    name: 'Castle Sunset',
+    name: 'Holiday Bell',
     cols: 32,
     rows: 32,
-    splitSize: 40,
+    splitSize: 30,
     slotCount: 4,
     grid: parseArt(LEVEL_4_ART),
   },
@@ -182,34 +182,16 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     }
   }
 
-  // Track which colors appear in the lowest rows so front of queue is always playable
-  const bottomColors = new Set<BeadColor>();
-  for (let c = 0; c < level.cols; c++) {
-    const b = level.grid[c][0];
-    if (b) bottomColors.add(b);
-  }
+  const remainingByColor: Record<BeadColor, number> = { ...totalsByColor };
 
-  const buckets: Record<BeadColor, number[]> = {
-    red: [],
-    blue: [],
-    yellow: [],
-    teal: [],
-    purple: [],
-    green: [],
-  };
-
-  for (const color of COLOR_ORDER) {
-    let rem = totalsByColor[color];
-    while (rem > 0) {
-      let cap = Math.min(rem, level.splitSize);
-      // Avoid tiny 1..3 remainder magnets by balancing the last two chunks
-      if (rem > level.splitSize && rem - level.splitSize < 8) {
-        cap = Math.ceil(rem / 2);
-      }
-      buckets[color].push(cap);
-      rem -= cap;
+  const defaultCap = (rem: number): number => {
+    let cap = Math.min(rem, level.splitSize);
+    // Avoid tiny 1..3 remainder magnets by balancing the last two chunks
+    if (rem > level.splitSize && rem - level.splitSize < 8) {
+      cap = Math.ceil(rem / 2);
     }
-  }
+    return cap;
+  };
 
   // Simulate bottom-up sweeping so the generated queue is always solvable
   const simGrid: Array<Array<BeadColor | null>> = level.grid.map((col) => [...col]);
@@ -269,16 +251,17 @@ export function generateExactMagnetQueue(level: LevelConfig): {
   const queue: MagnetData[] = [];
   let nextId = 1;
 
-  while (COLOR_ORDER.some((c) => buckets[c].length > 0)) {
+  while (COLOR_ORDER.some((c) => remainingByColor[c] > 0)) {
     let bestColor: BeadColor | null = null;
+    let bestCap = 0;
     let bestCompletes = false;
     let bestPulled = -1;
 
     for (const color of COLOR_ORDER) {
-      if (buckets[color].length === 0) continue;
-      const cap = buckets[color][0];
-      const pulled = dryRunPull(color, cap);
-      const completes = pulled >= cap;
+      if (remainingByColor[color] <= 0) continue;
+      const stdCap = defaultCap(remainingByColor[color]);
+      const pulled = dryRunPull(color, stdCap);
+      const completes = pulled >= stdCap;
 
       if (
         bestColor === null ||
@@ -286,18 +269,39 @@ export function generateExactMagnetQueue(level: LevelConfig): {
         (completes === bestCompletes && pulled > bestPulled)
       ) {
         bestColor = color;
+        bestCap = stdCap;
         bestCompletes = completes;
         bestPulled = pulled;
       }
     }
 
+    // Slot-deadlock guard: if only 1 slot remains and no standard chunk completes,
+    // size this magnet to the largest reachable exposed amount so it completes immediately.
+    if (!bestCompletes && simParked.length >= level.slotCount - 1) {
+      let guardColor: BeadColor | null = null;
+      let guardReachable = 0;
+      for (const color of COLOR_ORDER) {
+        if (remainingByColor[color] <= 0) continue;
+        const maxTry = Math.min(remainingByColor[color], level.splitSize);
+        const reachable = dryRunPull(color, maxTry);
+        if (reachable > guardReachable) {
+          guardColor = color;
+          guardReachable = reachable;
+        }
+      }
+      if (guardColor !== null && guardReachable > 0) {
+        bestColor = guardColor;
+        bestCap = guardReachable;
+      }
+    }
+
     if (bestColor === null) break;
 
-    const cap = buckets[bestColor].shift()!;
+    remainingByColor[bestColor] -= bestCap;
     queue.push({
       id: nextId++,
       colorId: bestColor,
-      maxCapacity: cap,
+      maxCapacity: bestCap,
       currentCount: 0,
       state: 'queued',
       slotIndex: null,
@@ -308,9 +312,9 @@ export function generateExactMagnetQueue(level: LevelConfig): {
       completeProgress: 0,
     });
 
-    const actual = applySweep(simGrid, bestColor, cap);
-    if (actual < cap) {
-      simParked.push({ color: bestColor, remaining: cap - actual });
+    const actual = applySweep(simGrid, bestColor, bestCap);
+    if (actual < bestCap) {
+      simParked.push({ color: bestColor, remaining: bestCap - actual });
     }
     drainParked();
   }
