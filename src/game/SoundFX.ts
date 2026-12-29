@@ -131,4 +131,21 @@ export class SoundFX {
     osc.start(now);
     osc.stop(now + 0.07);
   }
+
+  public playClick(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(900, now);
+    osc.frequency.exponentialRampToValueAtTime(360, now + 0.035);
+    gain.gain.setValueAtTime(Math.max(0.001, 0.1 * this.volume), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.042);
+  }
 }

@@ -18,6 +18,7 @@ interface PersistedState {
   starsByLevel: Record<number, number>;
   volume: number;
   muted: boolean;
+  haptics: boolean;
   devMode: boolean;
 }
 
@@ -45,6 +46,7 @@ function loadState(): PersistedState {
           parsed.starsByLevel && typeof parsed.starsByLevel === 'object' ? parsed.starsByLevel : {},
         volume: typeof parsed.volume === 'number' ? Math.max(0, Math.min(1, parsed.volume)) : 0.8,
         muted: Boolean(parsed.muted),
+        haptics: typeof parsed.haptics === 'boolean' ? parsed.haptics : true,
         devMode: Boolean(parsed.devMode),
       };
     }
@@ -57,6 +59,7 @@ function loadState(): PersistedState {
     starsByLevel: {},
     volume: 0.8,
     muted: false,
+    haptics: true,
     devMode: false,
   };
 }
@@ -75,7 +78,19 @@ let returnScreen: Screen = 'menu';
 let previewLevel: LevelConfig | null = null;
 let savedMapScrollTop: number | null = null;
 let latestSnap: GameSnapshot | null = null;
+let toastMsg = '';
+let toastTimer = 0;
 let game: MagnetGame;
+
+function showToast(msg: string): void {
+  toastMsg = msg;
+  window.clearTimeout(toastTimer);
+  render();
+  toastTimer = window.setTimeout(() => {
+    toastMsg = '';
+    render();
+  }, 2000);
+}
 
 function isLevelUnlocked(levelId: number): boolean {
   if (levelId === 1 || persisted.devMode) return true;
@@ -89,27 +104,79 @@ function getNextPlayableLevelId(): number {
   return LEVELS[LEVELS.length - 1].id;
 }
 
+function getEarnedStars(): number {
+  return LEVELS.reduce((sum, lvl) => {
+    if (persisted.starsByLevel[lvl.id]) return sum + persisted.starsByLevel[lvl.id];
+    return persisted.completedLevels.includes(lvl.id) ? sum + 3 : sum;
+  }, 0);
+}
+
+// Global tactile click sound & haptic feedback for 2.5D UI elements
+overlayRoot.addEventListener('pointerdown', (e) => {
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+  const interactive = target.closest(
+    '.btn, .icon-btn, .modal-close-btn, .toggle-switch, .map-node.unlocked'
+  );
+  if (interactive) {
+    game.sound.unlock();
+    game.sound.playClick();
+    if (persisted.haptics && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(10);
+    }
+  }
+});
+
 function render(): void {
   if (!overlayRoot || !latestSnap) return;
 
+  const toastHtml = toastMsg ? `<div class="ui-toast">${toastMsg}</div>` : '';
+
   if (screen === 'menu') {
     const nextId = getNextPlayableLevelId();
+    const earnedStars = getEarnedStars();
+    const maxStars = LEVELS.length * 3;
     overlayRoot.innerHTML = `
-      <div class="screen-overlay">
-        <div class="menu-card">
-          <div class="menu-emblem">🧲</div>
-          <h1 class="menu-title">MAGNET SWEEP</h1>
-          <p class="menu-sub">Strategic Color-Pulling Puzzle</p>
-          <div class="progress-pill">
-            ⭐ ${persisted.completedLevels.length} / ${LEVELS.length} Levels Completed
+      <div class="screen-overlay menu-screen">
+        <div class="menu-top-bar">
+          <div class="map-stats">
+            <span class="hud-stat-pill">⭐ ${earnedStars}/${maxStars}</span>
+            <span class="hud-stat-pill">🪙 ${persisted.coins}</span>
           </div>
-          <div class="modal-actions">
-            <button class="btn primary" data-nav="map">▶ PLAY (Level ${nextId})</button>
-            <button class="btn" data-nav="settings">⚙️ SETTINGS</button>
+          <button class="icon-btn icon-round" data-nav="settings" aria-label="Settings">⚙️</button>
+        </div>
+
+        <div class="menu-hero">
+          <div class="menu-logo-wrap">
+            <div class="menu-emblem">🧲</div>
+            <div class="menu-beads-row">
+              <span class="mini-bead b-red"></span>
+              <span class="mini-bead b-yellow"></span>
+              <span class="mini-bead b-teal"></span>
+              <span class="mini-bead b-purple"></span>
+            </div>
+            <h1 class="menu-title">MAGNET SWEEP</h1>
+            <p class="menu-sub">Tactile 2.5D Color Puzzle</p>
+          </div>
+
+          <button class="btn primary btn-hero" data-action="quick-play">
+            ▶ PLAY <span class="hero-sub">LEVEL ${nextId}</span>
+          </button>
+
+          <div class="secondary-row">
+            <button class="btn" data-nav="map">🗺️ LEVELS</button>
+            <button class="btn gold" data-toast="🛍️ Shop coming soon!">🛍️ SHOP</button>
+            <button class="btn" data-toast="🚫 No Ads coming soon!">🚫 NO ADS</button>
           </div>
         </div>
+        ${toastHtml}
       </div>
     `;
+    overlayRoot.querySelector('[data-action="quick-play"]')?.addEventListener('click', () => {
+      screen = 'game';
+      game.loadLevel(nextId - 1);
+      render();
+    });
     overlayRoot.querySelector('[data-nav="map"]')?.addEventListener('click', () => {
       screen = 'map';
       previewLevel = null;
@@ -120,6 +187,9 @@ function render(): void {
       returnScreen = 'menu';
       screen = 'settings';
       render();
+    });
+    overlayRoot.querySelectorAll<HTMLElement>('[data-toast]').forEach((el) => {
+      el.addEventListener('click', () => showToast(el.dataset.toast || ''));
     });
     return;
   }
@@ -135,10 +205,7 @@ function render(): void {
 
     const getLevelY = (idx: number) => bottomBaseY - idx * stepY;
 
-    const earnedStars = LEVELS.reduce((sum, lvl) => {
-      if (persisted.starsByLevel[lvl.id]) return sum + persisted.starsByLevel[lvl.id];
-      return persisted.completedLevels.includes(lvl.id) ? sum + 3 : sum;
-    }, 0);
+    const earnedStars = getEarnedStars();
     const maxStars = LEVELS.length * 3;
 
     const svgLines = LEVELS.slice(0, -1)
@@ -212,15 +279,18 @@ function render(): void {
           return `
             <div class="modal-backdrop" data-close-preview="1">
               <div class="modal-card preview-card">
-                <div class="diff-pill ${dm.cls}">${dm.badge}</div>
-                <h1>Level ${previewLevel.id}: ${previewLevel.name}</h1>
-                <p class="preview-specs">
-                  ${previewLevel.cols}×${previewLevel.rows} Grid • ${previewLevel.colorCount} Colors<br/>
-                  ${previewLevel.slotCount} Active Slot${previewLevel.slotCount > 1 ? 's' : ''} • ${previewLevel.garageCols}×2 Garage
-                </p>
+                <button class="modal-close-btn" data-close-preview="1" aria-label="Close">✕</button>
+                <div class="modal-ribbon">LEVEL ${previewLevel.id}</div>
+                <div class="modal-well">
+                  <div class="diff-pill ${dm.cls}">${dm.badge}</div>
+                  <h2 class="preview-name">${previewLevel.name}</h2>
+                  <p class="preview-specs">
+                    ${previewLevel.cols}×${previewLevel.rows} Grid • ${previewLevel.colorCount} Colors<br/>
+                    ${previewLevel.slotCount} Active Slot${previewLevel.slotCount > 1 ? 's' : ''} • ${previewLevel.garageCols}×2 Garage
+                  </p>
+                </div>
                 <div class="modal-actions">
                   <button class="btn primary" data-start-lvl="${previewLevel.id - 1}">▶ START LEVEL</button>
-                  <button class="btn" data-close-preview="1">Cancel</button>
                 </div>
               </div>
             </div>
@@ -243,7 +313,7 @@ function render(): void {
             <span class="hud-stat-pill">⭐ ${earnedStars}/${maxStars}</span>
             <span class="hud-stat-pill">🪙 ${persisted.coins}</span>
           </div>
-          <button class="icon-btn" data-nav="settings">⚙️</button>
+          <button class="icon-btn icon-round" data-nav="settings" aria-label="Settings">⚙️</button>
         </div>
         <div class="map-scroll">
           <div class="map-path-wrap" style="height:${totalH}px;">
@@ -322,37 +392,53 @@ function render(): void {
   if (screen === 'settings') {
     const volPct = Math.round(persisted.volume * 100);
     overlayRoot.innerHTML = `
-      <div class="screen-overlay">
+      <div class="modal-backdrop">
         <div class="modal-card settings-card">
-          <div class="settings-header">
-            <button class="icon-btn" data-settings-back="1">← Back</button>
-            <h1 class="settings-title">SETTINGS</h1>
-            <span style="width:52px;"></span>
-          </div>
+          <button class="modal-close-btn" data-settings-back="1" aria-label="Close">✕</button>
+          <div class="modal-ribbon">SETTINGS</div>
 
-          <div class="settings-section">
-            <div class="section-label">🔊 Audio</div>
+          <div class="modal-well">
+            <div class="section-label">🔊 Audio & Feedback</div>
+            <div class="toggle-row">
+              <span>Sound Effects</span>
+              <button class="toggle-switch ${!persisted.muted ? 'on' : ''}" data-action="mute" aria-pressed="${!persisted.muted}">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="toggle-row">
+              <span>Vibration / Haptics</span>
+              <button class="toggle-switch ${persisted.haptics ? 'on' : ''}" data-action="haptics" aria-pressed="${persisted.haptics}">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
             <div class="volume-row">
               <span>Volume</span>
-              <input type="range" min="0" max="100" value="${volPct}" data-vol-slider="1" />
+              <input class="slider-25d" type="range" min="0" max="100" value="${volPct}" style="--val:${volPct}%" data-vol-slider="1" />
               <span class="vol-val">${volPct}%</span>
             </div>
-            <div class="settings-btn-row">
-              <button class="btn" data-action="mute">${persisted.muted ? '🔇 Muted' : '🔊 Sound: ON'}</button>
-              <button class="btn" data-action="test-sfx">🎵 Test</button>
-            </div>
+            <button class="btn" style="width:100%;" data-action="test-sfx">🎵 Test Sound</button>
           </div>
 
-          <div class="settings-section">
-            <div class="section-label">🛠️ Developer & Testing (Temporary)</div>
-            <div class="modal-actions">
-              <button class="btn ${persisted.devMode ? 'primary' : ''}" data-action="dev">
-                Developer Mode: ${persisted.devMode ? 'ON (All Unlocked)' : 'OFF'}
+          <div class="modal-well">
+            <div class="section-label">🛠️ Developer & Testing</div>
+            <div class="toggle-row">
+              <span>Developer Mode</span>
+              <button class="toggle-switch ${persisted.devMode ? 'on' : ''}" data-action="dev" aria-pressed="${persisted.devMode}">
+                <span class="toggle-knob"></span>
               </button>
-              <button class="btn warn" data-action="reset-progress">🗑️ Reset Level Progress</button>
             </div>
+            <button class="btn danger" style="width:100%;" data-action="reset-progress">🗑️ Reset Progress</button>
+          </div>
+
+          <div class="settings-footer-links">
+            <button class="link-btn" data-toast="Privacy Policy: Local storage only">Privacy</button>
+            <span>•</span>
+            <button class="link-btn" data-toast="No purchases to restore">Restore</button>
+            <span>•</span>
+            <button class="link-btn" data-toast="Magnet Sweep Demo v0.2">Support</button>
           </div>
         </div>
+        ${toastHtml}
       </div>
     `;
 
@@ -366,17 +452,25 @@ function render(): void {
     overlayRoot
       .querySelector<HTMLInputElement>('[data-vol-slider]')
       ?.addEventListener('input', (e) => {
-        const val = Number((e.target as HTMLInputElement).value) / 100;
+        const input = e.target as HTMLInputElement;
+        const pct = Number(input.value);
+        const val = pct / 100;
+        input.style.setProperty('--val', `${pct}%`);
         persisted.volume = val;
         saveState(persisted);
         game.setVolume(val);
         const label = overlayRoot.querySelector('.vol-val');
-        if (label) label.textContent = `${Math.round(val * 100)}%`;
+        if (label) label.textContent = `${pct}%`;
       });
     overlayRoot.querySelector('[data-action="mute"]')?.addEventListener('click', () => {
       persisted.muted = !persisted.muted;
       saveState(persisted);
       game.setMuted(persisted.muted);
+      render();
+    });
+    overlayRoot.querySelector('[data-action="haptics"]')?.addEventListener('click', () => {
+      persisted.haptics = !persisted.haptics;
+      saveState(persisted);
       render();
     });
     overlayRoot.querySelector('[data-action="test-sfx"]')?.addEventListener('click', () => {
@@ -394,7 +488,10 @@ function render(): void {
       persisted.coins = 0;
       persisted.starsByLevel = {};
       saveState(persisted);
-      render();
+      showToast('Progress reset');
+    });
+    overlayRoot.querySelectorAll<HTMLElement>('[data-toast]').forEach((el) => {
+      el.addEventListener('click', () => showToast(el.dataset.toast || ''));
     });
     return;
   }
@@ -444,35 +541,40 @@ function render(): void {
     overlayRoot.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-card">
-          <div class="diff-pill ${dm.cls}">${dm.badge}</div>
-          <h1>Paused</h1>
-          <p>Level ${snap.levelId}/${snap.totalLevels}: ${snap.levelName}</p>
-          ${
-            snap.devMode
-              ? `<div class="level-row">
-                  <button class="btn" data-action="prev-lvl">◀</button>
-                  <select class="level-select" data-action="select-lvl">
-                    ${LEVELS.map(
-                      (lvl, i) =>
-                        `<option value="${i}" ${lvl.id === snap.levelId ? 'selected' : ''}>Lv.${lvl.id} — ${lvl.name}</option>`
-                    ).join('')}
-                  </select>
-                  <button class="btn" data-action="next-lvl">▶</button>
-                </div>`
-              : ''
-          }
+          <button class="modal-close-btn" data-action="resume" aria-label="Resume">✕</button>
+          <div class="modal-ribbon">PAUSED</div>
+          <div class="modal-well">
+            <div class="diff-pill ${dm.cls}">${dm.badge}</div>
+            <p class="modal-sub">Level ${snap.levelId}/${snap.totalLevels}: ${snap.levelName}</p>
+            ${
+              snap.devMode
+                ? `<div class="level-row">
+                    <button class="btn" data-action="prev-lvl">◀</button>
+                    <select class="level-select" data-action="select-lvl">
+                      ${LEVELS.map(
+                        (lvl, i) =>
+                          `<option value="${i}" ${lvl.id === snap.levelId ? 'selected' : ''}>Lv.${lvl.id} — ${lvl.name}</option>`
+                      ).join('')}
+                    </select>
+                    <button class="btn" data-action="next-lvl">▶</button>
+                  </div>`
+                : ''
+            }
+          </div>
           <div class="modal-actions">
             <button class="btn primary" data-action="resume">▶ Resume</button>
             <button class="btn" data-action="map">🗺️ Level Map</button>
             <button class="btn" data-action="settings">⚙️ Settings</button>
-            <button class="btn warn" data-action="retry">↻ Restart Level</button>
+            <button class="btn danger" data-action="retry">↻ Restart Level</button>
           </div>
         </div>
       </div>
     `;
 
-    overlayRoot.querySelector('[data-action="resume"]')?.addEventListener('click', () => {
-      game.setPaused(false);
+    overlayRoot.querySelectorAll('[data-action="resume"]').forEach((el) => {
+      el.addEventListener('click', () => {
+        game.setPaused(false);
+      });
     });
     overlayRoot.querySelector('[data-action="map"]')?.addEventListener('click', () => {
       screen = 'map';
@@ -506,13 +608,16 @@ function render(): void {
     overlayRoot.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-card">
-          <div class="diff-pill ${dm.cls}">${dm.badge}</div>
-          <h1>Level Complete!</h1>
-          <p>${snap.levelName} cleared • Score: ${snap.score}</p>
+          <div class="modal-ribbon">LEVEL COMPLETE!</div>
+          <div class="modal-well">
+            <div class="diff-pill ${dm.cls}">${dm.badge}</div>
+            <div class="win-stars">★★★</div>
+            <p class="modal-sub">${snap.levelName} cleared • Score: ${snap.score}</p>
+          </div>
           <div class="modal-actions">
             ${hasNext ? '<button class="btn primary" data-action="next">Next Level ▶</button>' : ''}
             <button class="btn" data-action="map">🗺️ Level Map</button>
-            <button class="btn" data-action="replay">↻ Replay</button>
+            <button class="btn gold" data-action="replay">↻ Replay</button>
           </div>
         </div>
       </div>
@@ -522,6 +627,7 @@ function render(): void {
     });
     overlayRoot.querySelector('[data-action="map"]')?.addEventListener('click', () => {
       screen = 'map';
+      savedMapScrollTop = null;
       game.setPaused(true);
       render();
     });
@@ -535,11 +641,13 @@ function render(): void {
     overlayRoot.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-card">
-          <div class="diff-pill ${dm.cls}">${dm.badge}</div>
-          <h1>Slot Deadlock!</h1>
-          <p>All active slots are full with no matching beads exposed.</p>
+          <div class="modal-ribbon ribbon-danger">SLOT DEADLOCK!</div>
+          <div class="modal-well">
+            <div class="diff-pill ${dm.cls}">${dm.badge}</div>
+            <p class="modal-sub">All active slots are full with no matching beads exposed.</p>
+          </div>
           <div class="modal-actions">
-            <button class="btn warn" data-action="retry">↻ Retry</button>
+            <button class="btn gold" data-action="retry">↻ Retry</button>
             <button class="btn" data-action="map">🗺️ Level Map</button>
           </div>
         </div>
@@ -550,6 +658,7 @@ function render(): void {
     });
     overlayRoot.querySelector('[data-action="map"]')?.addEventListener('click', () => {
       screen = 'map';
+      savedMapScrollTop = null;
       game.setPaused(true);
       render();
     });
