@@ -78,17 +78,22 @@ let returnScreen: Screen = 'menu';
 let previewLevel: LevelConfig | null = null;
 let savedMapScrollTop: number | null = null;
 let latestSnap: GameSnapshot | null = null;
-let toastMsg = '';
+let lastModalKey = '';
 let toastTimer = 0;
 let game: MagnetGame;
 
 function showToast(msg: string): void {
-  toastMsg = msg;
+  if (!overlayRoot) return;
   window.clearTimeout(toastTimer);
-  render();
+  let el = overlayRoot.querySelector<HTMLElement>('.ui-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'ui-toast';
+    overlayRoot.appendChild(el);
+  }
+  el.textContent = msg;
   toastTimer = window.setTimeout(() => {
-    toastMsg = '';
-    render();
+    overlayRoot.querySelector('.ui-toast')?.remove();
   }, 2000);
 }
 
@@ -130,7 +135,16 @@ overlayRoot.addEventListener('pointerdown', (e) => {
 function render(): void {
   if (!overlayRoot || !latestSnap) return;
 
-  const toastHtml = toastMsg ? `<div class="ui-toast">${toastMsg}</div>` : '';
+  const modalKey =
+    screen === 'settings'
+      ? 'settings'
+      : screen === 'map' && previewLevel
+      ? `preview-${previewLevel.id}`
+      : screen === 'game' && latestSnap.status !== 'playing'
+      ? `game-${latestSnap.status}`
+      : '';
+  const popCls = modalKey && modalKey !== lastModalKey ? 'pop-in' : '';
+  lastModalKey = modalKey;
 
   if (screen === 'menu') {
     const nextId = getNextPlayableLevelId();
@@ -169,7 +183,6 @@ function render(): void {
             <button class="btn" data-toast="🚫 No Ads coming soon!">🚫 NO ADS</button>
           </div>
         </div>
-        ${toastHtml}
       </div>
     `;
     overlayRoot.querySelector('[data-action="quick-play"]')?.addEventListener('click', () => {
@@ -278,7 +291,7 @@ function render(): void {
           const dm = DIFF_META[previewLevel.difficulty];
           return `
             <div class="modal-backdrop" data-close-preview="1">
-              <div class="modal-card preview-card">
+              <div class="modal-card ${popCls} preview-card">
                 <button class="modal-close-btn" data-close-preview="1" aria-label="Close">✕</button>
                 <div class="modal-ribbon">LEVEL ${previewLevel.id}</div>
                 <div class="modal-well">
@@ -393,7 +406,7 @@ function render(): void {
     const volPct = Math.round(persisted.volume * 100);
     overlayRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-card settings-card">
+        <div class="modal-card ${popCls} settings-card">
           <button class="modal-close-btn" data-settings-back="1" aria-label="Close">✕</button>
           <div class="modal-ribbon">SETTINGS</div>
 
@@ -438,7 +451,6 @@ function render(): void {
             <button class="link-btn" data-toast="Magnet Sweep Demo v0.2">Support</button>
           </div>
         </div>
-        ${toastHtml}
       </div>
     `;
 
@@ -462,26 +474,32 @@ function render(): void {
         const label = overlayRoot.querySelector('.vol-val');
         if (label) label.textContent = `${pct}%`;
       });
-    overlayRoot.querySelector('[data-action="mute"]')?.addEventListener('click', () => {
+    overlayRoot.querySelector<HTMLElement>('[data-action="mute"]')?.addEventListener('click', (e) => {
       persisted.muted = !persisted.muted;
       saveState(persisted);
       game.setMuted(persisted.muted);
-      render();
+      const btn = e.currentTarget as HTMLElement;
+      btn.classList.toggle('on', !persisted.muted);
+      btn.setAttribute('aria-pressed', String(!persisted.muted));
     });
-    overlayRoot.querySelector('[data-action="haptics"]')?.addEventListener('click', () => {
+    overlayRoot.querySelector<HTMLElement>('[data-action="haptics"]')?.addEventListener('click', (e) => {
       persisted.haptics = !persisted.haptics;
       saveState(persisted);
-      render();
+      const btn = e.currentTarget as HTMLElement;
+      btn.classList.toggle('on', persisted.haptics);
+      btn.setAttribute('aria-pressed', String(persisted.haptics));
     });
     overlayRoot.querySelector('[data-action="test-sfx"]')?.addEventListener('click', () => {
       game.sound.unlock();
       game.sound.playClink(3);
     });
-    overlayRoot.querySelector('[data-action="dev"]')?.addEventListener('click', () => {
+    overlayRoot.querySelector<HTMLElement>('[data-action="dev"]')?.addEventListener('click', (e) => {
       persisted.devMode = !persisted.devMode;
       saveState(persisted);
       game.setDevMode(persisted.devMode);
-      render();
+      const btn = e.currentTarget as HTMLElement;
+      btn.classList.toggle('on', persisted.devMode);
+      btn.setAttribute('aria-pressed', String(persisted.devMode));
     });
     overlayRoot.querySelector('[data-action="reset-progress"]')?.addEventListener('click', () => {
       persisted.completedLevels = [];
@@ -666,6 +684,7 @@ function render(): void {
 }
 
 game = new MagnetGame(canvas, (snap) => {
+  const isInitial = latestSnap === null;
   latestSnap = snap;
   if (snap.status === 'won') {
     const firstClear = !persisted.completedLevels.includes(snap.levelId);
@@ -678,7 +697,9 @@ game = new MagnetGame(canvas, (snap) => {
     persisted.starsByLevel[snap.levelId] = 3;
     saveState(persisted);
   }
-  render();
+  if (isInitial || screen === 'game') {
+    render();
+  }
 });
 
 // Sync persisted settings & pause while starting on Main Menu
