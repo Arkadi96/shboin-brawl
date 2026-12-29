@@ -265,20 +265,30 @@ export class Renderer {
   private renderBoard(ctx: CanvasRenderingContext2D, layout: LayoutMetrics, state: RenderState): void {
     const br = layout.boardRect;
 
-    // Outer drop shadow
+    // Outer down-right drop shadow
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 18, 28, 0.38)';
+    ctx.fillStyle = 'rgba(8, 15, 24, 0.44)';
     ctx.beginPath();
-    ctx.roundRect(br.x, br.y + 4, br.w, br.h, 12);
+    ctx.roundRect(br.x + 3, br.y + 6, br.w, br.h, 12);
     ctx.fill();
 
-    // Recessed off-white tray
+    // Recessed off-white tray with beveled outer frame
     ctx.fillStyle = '#E8EEF2';
-    ctx.strokeStyle = '#9FB3C8';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#6B8299';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.roundRect(br.x, br.y, br.w, br.h, 12);
     ctx.fill();
+    ctx.stroke();
+
+    // Bright top-left rim bevel & dark bottom-right outer bevel
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(br.x + 12, br.y + 1);
+    ctx.lineTo(br.x + br.w - 12, br.y + 1);
+    ctx.moveTo(br.x + 1, br.y + 12);
+    ctx.lineTo(br.x + 1, br.y + br.h - 12);
     ctx.stroke();
 
     // Thin inner grid lines
@@ -301,6 +311,31 @@ export class Renderer {
       ctx.stroke();
     }
 
+    // Soft inner ambient occlusion (AO) shading so the playfield looks sunken
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(br.x + 1, br.y + 1, br.w - 2, br.h - 2, 11);
+    ctx.clip();
+
+    const topAo = ctx.createLinearGradient(0, br.y, 0, br.y + 14);
+    topAo.addColorStop(0, 'rgba(15, 28, 42, 0.22)');
+    topAo.addColorStop(1, 'rgba(15, 28, 42, 0)');
+    ctx.fillStyle = topAo;
+    ctx.fillRect(br.x, br.y, br.w, 14);
+
+    const leftAo = ctx.createLinearGradient(br.x, 0, br.x + 12, 0);
+    leftAo.addColorStop(0, 'rgba(15, 28, 42, 0.18)');
+    leftAo.addColorStop(1, 'rgba(15, 28, 42, 0)');
+    ctx.fillStyle = leftAo;
+    ctx.fillRect(br.x, br.y, 12, br.h);
+
+    const botLight = ctx.createLinearGradient(0, br.y + br.h - 10, 0, br.y + br.h);
+    botLight.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    botLight.addColorStop(1, 'rgba(255, 255, 255, 0.45)');
+    ctx.fillStyle = botLight;
+    ctx.fillRect(br.x, br.y + br.h - 10, br.w, 10);
+    ctx.restore();
+
     // Draw beads & obstacles
     const radius = Math.max(2.5, layout.cellSize * 0.41);
     for (let c = 0; c < state.cols; c++) {
@@ -309,14 +344,24 @@ export class Renderer {
         if (!bead) continue;
         const pos = this.getCellCenter(layout, c, bead.visualY, state.rows);
         if (bead.kind === 'crate') {
-          this.drawWoodenCrate(ctx, pos.x, pos.y, layout.cellSize * 0.84);
+          ctx.fillStyle = 'rgba(12, 20, 32, 0.26)';
+          const cs = layout.cellSize * 0.84;
+          ctx.beginPath();
+          ctx.roundRect(pos.x - cs / 2 + 1.6, pos.y - cs / 2 + 2.4, cs, cs, 3);
+          ctx.fill();
+          this.drawWoodenCrate(ctx, pos.x, pos.y, cs);
           continue;
         }
 
-        // Subtle shadow
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+        // Soft down-right drop shadow + tight contact shadow
+        ctx.fillStyle = 'rgba(12, 20, 32, 0.26)';
         ctx.beginPath();
-        ctx.arc(pos.x + 1, pos.y + 2, radius, 0, Math.PI * 2);
+        ctx.arc(pos.x + 1.6, pos.y + 2.6, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(10, 18, 28, 0.22)';
+        ctx.beginPath();
+        ctx.arc(pos.x + 0.6, pos.y + 1.1, radius * 0.96, 0, Math.PI * 2);
         ctx.fill();
 
         this.drawGlossyBead(ctx, pos.x, pos.y, radius, bead.colorId ?? 'red');
@@ -335,23 +380,41 @@ export class Renderer {
     const w = layout.railRight - layout.railLeft;
 
     ctx.save();
-    // Drop shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    // Down-right drop shadow
+    ctx.fillStyle = 'rgba(8, 15, 24, 0.36)';
     ctx.beginPath();
-    ctx.roundRect(layout.railLeft, y + 3, w, railH, 5);
+    ctx.roundRect(layout.railLeft + 2, y + 4, w, railH, 5);
     ctx.fill();
 
-    // Brushed steel bar
-    ctx.fillStyle = '#788696';
-    ctx.strokeStyle = '#4A5868';
+    // Beveled brushed steel bar
+    const railGrad = ctx.createLinearGradient(0, y, 0, y + railH);
+    railGrad.addColorStop(0, '#9FB0C2');
+    railGrad.addColorStop(0.45, '#788696');
+    railGrad.addColorStop(1, '#4A5868');
+    ctx.fillStyle = railGrad;
+    ctx.strokeStyle = '#334155';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(layout.railLeft, y, w, railH, 5);
     ctx.fill();
     ctx.stroke();
 
+    // Crisp bright top rim & darker bottom edge
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(layout.railLeft + 6, y + 1.2);
+    ctx.lineTo(layout.railRight - 6, y + 1.2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(12, 20, 32, 0.5)';
+    ctx.beginPath();
+    ctx.moveTo(layout.railLeft + 6, y + railH - 1);
+    ctx.lineTo(layout.railRight - 6, y + railH - 1);
+    ctx.stroke();
+
     // 2 horizontal groove lines
-    ctx.strokeStyle = '#586776';
+    ctx.strokeStyle = '#4B5968';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(layout.railLeft + 12, layout.railY - 3);
@@ -360,10 +423,14 @@ export class Renderer {
     ctx.lineTo(layout.railRight - 12, layout.railY + 3);
     ctx.stroke();
 
-    // Riveted brass end-caps
+    // Beveled riveted brass end-caps
     for (const bx of [layout.railLeft - 2, layout.railRight - 12]) {
-      ctx.fillStyle = '#D4A23A';
-      ctx.strokeStyle = '#8C6618';
+      const capGrad = ctx.createLinearGradient(bx, y - 3, bx + 14, y + railH + 3);
+      capGrad.addColorStop(0, '#F6D365');
+      capGrad.addColorStop(0.5, '#D4A23A');
+      capGrad.addColorStop(1, '#8C6618');
+      ctx.fillStyle = capGrad;
+      ctx.strokeStyle = '#6B4C0E';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(bx, y - 3, 14, railH + 6, 4);
@@ -383,7 +450,7 @@ export class Renderer {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.fillRect(activeLeft, layout.railY - 5, Math.max(4, activeRight - activeLeft), 10);
 
-    // Active sweeping magnets on the rail
+    // Active sweeping magnets on the rail with squash-and-stretch recoil
     for (const m of state.sweepingMagnets) {
       const pos = this.getRailMagnetPos(layout, m.railCol);
       const colStyle = BEAD_COLORS[m.colorId];
@@ -402,17 +469,22 @@ export class Renderer {
       }
       ctx.restore();
 
-      const scale = 1 + m.recoil * 0.08;
+      const squash = Math.sin(m.recoil * Math.PI);
+      const scaleX = 1 + squash * 0.14;
+      const scaleY = 1 - squash * 0.11;
       this.drawHorseshoeMagnet(
         ctx,
         pos.x,
         pos.y,
-        24 * scale,
+        24,
         m.colorId,
         `${m.currentCount}/${m.maxCapacity}`,
         m.currentCount,
         m.maxCapacity,
-        m.flashMs > 0
+        m.flashMs > 0,
+        true,
+        scaleX,
+        scaleY
       );
     }
 
@@ -452,11 +524,25 @@ export class Renderer {
         state.exposedBottomColors.has(mag.colorId);
 
       ctx.save();
+      // Tray drop shadow
+      ctx.fillStyle = 'rgba(8, 15, 24, 0.38)';
+      ctx.beginPath();
+      ctx.roundRect(r.x + 2, r.y + 4, r.w, r.h, 12);
+      ctx.fill();
+
       // Recessed well
       ctx.fillStyle = '#223548';
       ctx.beginPath();
       ctx.roundRect(r.x, r.y, r.w, r.h, 12);
       ctx.fill();
+
+      // Subtle inner top shadow
+      ctx.strokeStyle = 'rgba(10, 18, 28, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(r.x + 10, r.y + 1.5);
+      ctx.lineTo(r.x + r.w - 10, r.y + 1.5);
+      ctx.stroke();
 
       if (isSweeping && mag) {
         ctx.strokeStyle = BEAD_COLORS[mag.colorId].base;
@@ -590,11 +676,16 @@ export class Renderer {
       const botR = layout.queueBottomRects[c];
       const colQueue = state.queueColumns[c] ?? [];
 
-      // Upper row: selectable slot
+      // Upper row: selectable slot with drop shadow & top-left highlight rim
       ctx.save();
-      ctx.fillStyle = 'rgba(20, 34, 48, 0.62)';
+      ctx.fillStyle = 'rgba(8, 15, 24, 0.36)';
+      ctx.beginPath();
+      ctx.roundRect(topR.x + 2, topR.y + 4, topR.w, topR.h, 10);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(20, 34, 48, 0.72)';
       ctx.strokeStyle =
-        canPick && colQueue.length > 0 ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.12)';
+        canPick && colQueue.length > 0 ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.12)';
       ctx.lineWidth = canPick && colQueue.length > 0 ? 1.8 : 1.2;
       ctx.beginPath();
       ctx.roundRect(topR.x, topR.y, topR.w, topR.h, 10);
@@ -602,7 +693,7 @@ export class Renderer {
       ctx.stroke();
 
       // Lower row: inactive preview slot
-      ctx.fillStyle = 'rgba(14, 24, 34, 0.55)';
+      ctx.fillStyle = 'rgba(14, 24, 34, 0.58)';
       ctx.strokeStyle = 'rgba(255,255,255,0.08)';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
@@ -699,7 +790,23 @@ export class Renderer {
       const inv = 1 - t;
       const x = inv * inv * fb.startX + 2 * inv * t * fb.ctrlX + t * t * targetX;
       const y = inv * inv * fb.startY + 2 * inv * t * fb.ctrlY + t * t * targetY;
-      const scale = 1 + Math.sin(t * Math.PI) * 0.22;
+      const arcHeight = Math.sin(t * Math.PI);
+      const scale = 1 + arcHeight * 0.2;
+
+      // Elevated depth shadow offset further downward as the bead lifts toward the camera
+      ctx.save();
+      ctx.fillStyle = `rgba(8, 15, 24, ${(0.28 - arcHeight * 0.12).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(
+        x + 2 + arcHeight * 5,
+        y + 3 + arcHeight * 14,
+        baseRadius * (0.95 + arcHeight * 0.15),
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.restore();
+
       this.drawGlossyBead(ctx, x, y, baseRadius * scale, fb.colorId);
     }
 
@@ -724,17 +831,18 @@ export class Renderer {
     const c = BEAD_COLORS[colorId];
     ctx.save();
 
-    // Base sphere
+    // 4-stop radial shading for a glossy 3D metallic sphere
     const grad = ctx.createRadialGradient(
-      x - radius * 0.3,
-      y - radius * 0.35,
-      radius * 0.15,
+      x - radius * 0.34,
+      y - radius * 0.36,
+      radius * 0.08,
       x,
       y,
       radius
     );
-    grad.addColorStop(0, c.light);
-    grad.addColorStop(0.45, c.base);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0.18, c.light);
+    grad.addColorStop(0.58, c.base);
     grad.addColorStop(1, c.dark);
 
     ctx.fillStyle = grad;
@@ -745,18 +853,31 @@ export class Renderer {
     ctx.fill();
     ctx.stroke();
 
-    // Bright specular highlight
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    // Subtle dark bottom-right crescent shade
+    ctx.strokeStyle = 'rgba(10, 18, 28, 0.32)';
+    ctx.lineWidth = Math.max(0.8, radius * 0.16);
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 0.84, 0.15, Math.PI * 0.72);
+    ctx.stroke();
+
+    // Crisp top-left specular highlight
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.84)';
     ctx.beginPath();
     ctx.ellipse(
-      x - radius * 0.32,
-      y - radius * 0.34,
-      radius * 0.28,
-      radius * 0.16,
+      x - radius * 0.33,
+      y - radius * 0.35,
+      radius * 0.27,
+      radius * 0.15,
       -Math.PI / 4,
       0,
       Math.PI * 2
     );
+    ctx.fill();
+
+    // Tiny secondary glint
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.12, y - radius * 0.52, Math.max(0.6, radius * 0.08), 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
@@ -771,7 +892,10 @@ export class Renderer {
     label: string,
     currentCount: number,
     maxCapacity: number,
-    flashWhite: boolean
+    flashWhite: boolean,
+    isActive = false,
+    scaleX = 1,
+    scaleY = 1
   ): void {
     const c = BEAD_COLORS[colorId];
     const outerR = size;
@@ -781,17 +905,18 @@ export class Renderer {
 
     ctx.save();
     ctx.translate(cx, cy);
+    ctx.scale(scaleX, scaleY);
 
-    // Subtle drop shadow
-    ctx.fillStyle = 'rgba(10, 18, 28, 0.38)';
+    // Down-right drop shadow
+    ctx.fillStyle = 'rgba(8, 15, 24, 0.42)';
     ctx.beginPath();
-    ctx.arc(0, 3, outerR, 0, Math.PI, false);
-    ctx.lineTo(-outerR, -armH + 3);
-    ctx.lineTo(-outerR + thickness, -armH + 3);
-    ctx.lineTo(-outerR + thickness, 3);
-    ctx.arc(0, 3, outerR - thickness, Math.PI, 0, true);
-    ctx.lineTo(outerR - thickness, -armH + 3);
-    ctx.lineTo(outerR, -armH + 3);
+    ctx.arc(3, 5, outerR, 0, Math.PI, false);
+    ctx.lineTo(-outerR + 3, -armH + 5);
+    ctx.lineTo(-outerR + thickness + 3, -armH + 5);
+    ctx.lineTo(-outerR + thickness + 3, 5);
+    ctx.arc(3, 5, outerR - thickness, Math.PI, 0, true);
+    ctx.lineTo(outerR - thickness + 3, -armH + 5);
+    ctx.lineTo(outerR + 3, -armH + 5);
     ctx.closePath();
     ctx.fill();
 
@@ -806,8 +931,16 @@ export class Renderer {
       }
     }
 
-    // U-shaped horseshoe body facing UPWARD
-    ctx.strokeStyle = flashWhite ? '#FFFFFF' : c.base;
+    // U-shaped horseshoe body with diagonal metallic bevel gradient
+    if (flashWhite) {
+      ctx.strokeStyle = '#FFFFFF';
+    } else {
+      const bodyGrad = ctx.createLinearGradient(-outerR, -armH, outerR, outerR);
+      bodyGrad.addColorStop(0, c.light);
+      bodyGrad.addColorStop(0.45, c.base);
+      bodyGrad.addColorStop(1, c.dark);
+      ctx.strokeStyle = bodyGrad;
+    }
     ctx.lineWidth = thickness;
     ctx.lineCap = 'butt';
     ctx.beginPath();
@@ -815,6 +948,15 @@ export class Renderer {
     ctx.lineTo(-midR, 0);
     ctx.arc(0, 0, midR, Math.PI, 0, true);
     ctx.lineTo(midR, -armH);
+    ctx.stroke();
+
+    // Bright top-left rim bevel & darker bottom-right edge
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-outerR + 1.5, -armH);
+    ctx.lineTo(-outerR + 1.5, 0);
+    ctx.arc(0, 0, outerR - 1.5, Math.PI, Math.PI * 0.45, true);
     ctx.stroke();
 
     // Dark outline around U-body
@@ -827,16 +969,45 @@ export class Renderer {
     ctx.lineTo(outerR, -armH);
     ctx.stroke();
 
-    // Brushed chrome pole tips at top of both arms
+    // Brushed chrome pole tips at top of both arms (with subtle inner glow when active)
     const tipH = size * 0.28;
     for (const sx of [-outerR, outerR - thickness]) {
-      ctx.fillStyle = flashWhite ? '#FFFFFF' : '#CFD8DF';
+      if (isActive) {
+        const poleGlow = ctx.createRadialGradient(
+          sx + thickness / 2,
+          -armH - tipH * 0.1,
+          1,
+          sx + thickness / 2,
+          -armH - tipH * 0.1,
+          thickness * 1.15
+        );
+        poleGlow.addColorStop(0, c.glow);
+        poleGlow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = poleGlow;
+        ctx.beginPath();
+        ctx.arc(sx + thickness / 2, -armH - tipH * 0.1, thickness * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (flashWhite) {
+        ctx.fillStyle = '#FFFFFF';
+      } else {
+        const tipGrad = ctx.createLinearGradient(sx, -armH - tipH * 0.35, sx + thickness, -armH + tipH * 0.65);
+        tipGrad.addColorStop(0, '#F1F5F9');
+        tipGrad.addColorStop(0.55, '#CBD5E1');
+        tipGrad.addColorStop(1, '#64748B');
+        ctx.fillStyle = tipGrad;
+      }
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.rect(sx, -armH - tipH * 0.35, thickness, tipH);
       ctx.fill();
       ctx.stroke();
+
+      // Top-left tip highlight
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.fillRect(sx + 1.5, -armH - tipH * 0.35 + 1.2, thickness - 3, 1.5);
     }
 
     // Metallic rivets
