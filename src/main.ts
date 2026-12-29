@@ -14,6 +14,8 @@ type Screen = 'menu' | 'map' | 'settings' | 'game';
 
 interface PersistedState {
   completedLevels: number[];
+  coins: number;
+  starsByLevel: Record<number, number>;
   volume: number;
   muted: boolean;
   devMode: boolean;
@@ -38,6 +40,9 @@ function loadState(): PersistedState {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
       return {
         completedLevels: Array.isArray(parsed.completedLevels) ? parsed.completedLevels : [],
+        coins: typeof parsed.coins === 'number' ? parsed.coins : 0,
+        starsByLevel:
+          parsed.starsByLevel && typeof parsed.starsByLevel === 'object' ? parsed.starsByLevel : {},
         volume: typeof parsed.volume === 'number' ? Math.max(0, Math.min(1, parsed.volume)) : 0.8,
         muted: Boolean(parsed.muted),
         devMode: Boolean(parsed.devMode),
@@ -46,7 +51,14 @@ function loadState(): PersistedState {
   } catch {
     // Ignore storage errors
   }
-  return { completedLevels: [], volume: 0.8, muted: false, devMode: false };
+  return {
+    completedLevels: [],
+    coins: 0,
+    starsByLevel: {},
+    volume: 0.8,
+    muted: false,
+    devMode: false,
+  };
 }
 
 function saveState(st: PersistedState): void {
@@ -112,34 +124,68 @@ function render(): void {
 
   if (screen === 'map') {
     const nextId = getNextPlayableLevelId();
-    // S-curve horizontal percentages (0..100) for winding map
-    const xOffsets = [50, 74, 52, 26, 48, 74, 54, 26, 50, 50];
-    const stepY = 92;
-    const topPad = 46;
-    const totalH = topPad + (LEVELS.length - 1) * stepY + 64;
+    const xOffsets = [50, 72, 52, 26, 48, 74, 54, 28, 50, 50];
+    const stepY = 112;
+    const topPad = 140;
+    const bottomPad = 110;
+    const totalH = topPad + (LEVELS.length - 1) * stepY + bottomPad;
+    const bottomBaseY = totalH - bottomPad;
+
+    const getLevelY = (idx: number) => bottomBaseY - idx * stepY;
+
+    const earnedStars = LEVELS.reduce((sum, lvl) => {
+      if (persisted.starsByLevel[lvl.id]) return sum + persisted.starsByLevel[lvl.id];
+      return persisted.completedLevels.includes(lvl.id) ? sum + 3 : sum;
+    }, 0);
+    const maxStars = LEVELS.length * 3;
 
     const svgLines = LEVELS.slice(0, -1)
       .map((_, idx) => {
         const x1 = xOffsets[idx] * 3.2;
-        const y1 = topPad + idx * stepY;
+        const y1 = getLevelY(idx);
         const x2 = xOffsets[idx + 1] * 3.2;
-        const y2 = topPad + (idx + 1) * stepY;
+        const y2 = getLevelY(idx + 1);
         const cx = (x1 + x2) / 2;
         const cy = (y1 + y2) / 2;
-        const unlocked = isLevelUnlocked(LEVELS[idx + 1].id);
-        return `<path d="M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}" fill="none" stroke="${
-          unlocked ? '#60A5FA' : 'rgba(148,163,184,0.28)'
-        }" stroke-width="5" stroke-dasharray="8 7" stroke-linecap="round" />`;
+        const nextUnlocked = isLevelUnlocked(LEVELS[idx + 1].id);
+        const segCompleted = persisted.completedLevels.includes(LEVELS[idx].id);
+        const strokeColor = segCompleted
+          ? '#FACC15'
+          : nextUnlocked
+          ? '#38BDF8'
+          : 'rgba(148, 163, 184, 0.24)';
+        return `
+          <path d="M ${x1} ${y1 + 5} Q ${cx} ${cy + 5} ${x2} ${y2 + 5}" fill="none" stroke="rgba(8, 15, 24, 0.45)" stroke-width="9" stroke-dasharray="10 9" stroke-linecap="round" />
+          <path d="M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}" fill="none" stroke="${strokeColor}" stroke-width="7" stroke-dasharray="10 9" stroke-linecap="round" />
+        `;
       })
       .join('');
 
     const nodesHtml = LEVELS.map((lvl, idx) => {
       const unlocked = isLevelUnlocked(lvl.id);
       const completed = persisted.completedLevels.includes(lvl.id);
-      const isCurrent = lvl.id === nextId && !completed;
+      const isCurrent = lvl.id === nextId && (!completed || lvl.id === LEVELS[LEVELS.length - 1].id);
       const dm = DIFF_META[lvl.difficulty];
-      const topPx = topPad + idx * stepY;
+      const topPx = getLevelY(idx);
       const leftPct = xOffsets[idx];
+      const stars = persisted.starsByLevel[lvl.id] ?? (completed ? 3 : 0);
+
+      const topBadge = isCurrent
+        ? `<span class="current-pin">▼ PLAY</span>`
+        : lvl.difficulty === 'expert'
+        ? `<span class="node-crown">👑</span>`
+        : lvl.difficulty === 'hard'
+        ? `<span class="node-diff">${dm.icon}</span>`
+        : !unlocked
+        ? `<span class="node-lock">🔒</span>`
+        : '';
+
+      const bottomDeco = completed
+        ? `<span class="node-stars">${'★'.repeat(stars)}</span>`
+        : lvl.difficulty === 'hard' && unlocked
+        ? `<span class="node-hard-tag">HARD</span>`
+        : '';
+
       return `
         <button
           class="map-node ${dm.cls} ${unlocked ? 'unlocked' : 'locked'} ${completed ? 'completed' : ''} ${isCurrent ? 'current' : ''}"
@@ -147,12 +193,16 @@ function render(): void {
           data-map-lvl="${idx}"
           ${unlocked ? '' : 'disabled'}
         >
-          <span class="node-diff">${dm.icon}</span>
-          <span class="node-num">${unlocked ? lvl.id : '🔒'}</span>
-          <span class="node-label">${lvl.name}${completed ? ' ✓' : ''}</span>
+          ${topBadge}
+          <span class="node-num">${lvl.id}</span>
+          ${bottomDeco}
+          <span class="node-label">${lvl.name}</span>
         </button>
       `;
     }).join('');
+
+    const bossBannerY = getLevelY(LEVELS.length - 1) - 78;
+    const startBannerY = getLevelY(0) + 64;
 
     const previewHtml = previewLevel
       ? (() => {
@@ -178,9 +228,19 @@ function render(): void {
 
     overlayRoot.innerHTML = `
       <div class="screen-overlay map-screen">
+        <div class="map-parallax-bg" style="height:${totalH}px;">
+          <div class="parallax-cloud c1"></div>
+          <div class="parallax-cloud c2"></div>
+          <div class="parallax-cloud c3"></div>
+          <div class="parallax-gear g1">⚙</div>
+          <div class="parallax-gear g2">⚙</div>
+        </div>
         <div class="map-header">
-          <button class="icon-btn" data-nav="menu">← Menu</button>
-          <span class="map-title">LEVEL MAP</span>
+          <button class="icon-btn" data-nav="menu">← Home</button>
+          <div class="map-stats">
+            <span class="hud-stat-pill">⭐ ${earnedStars}/${maxStars}</span>
+            <span class="hud-stat-pill">🪙 ${persisted.coins}</span>
+          </div>
           <button class="icon-btn" data-nav="settings">⚙️</button>
         </div>
         <div class="map-scroll">
@@ -188,12 +248,35 @@ function render(): void {
             <svg class="map-svg" viewBox="0 0 320 ${totalH}" preserveAspectRatio="none">
               ${svgLines}
             </svg>
+            <div class="milestone-banner boss-banner" style="top:${bossBannerY}px;">
+              🏆 CHAPTER 1 BOSS • CHECKPOINT CHEST
+            </div>
             ${nodesHtml}
+            <div class="milestone-banner start-banner" style="top:${startBannerY}px;">
+              🚀 JOURNEY START
+            </div>
           </div>
         </div>
         ${previewHtml}
       </div>
     `;
+
+    const scrollEl = overlayRoot.querySelector<HTMLElement>('.map-scroll');
+    const parallaxEl = overlayRoot.querySelector<HTMLElement>('.map-parallax-bg');
+    if (scrollEl && parallaxEl) {
+      const syncParallax = () => {
+        parallaxEl.style.transform = `translateY(${-scrollEl.scrollTop * 0.3}px)`;
+      };
+      scrollEl.addEventListener('scroll', syncParallax, { passive: true });
+      if (!previewLevel) {
+        const focusIdx = Math.max(0, nextId - 1);
+        const focusY = getLevelY(focusIdx);
+        requestAnimationFrame(() => {
+          scrollEl.scrollTop = Math.max(0, focusY - scrollEl.clientHeight * 0.55);
+          syncParallax();
+        });
+      }
+    }
 
     overlayRoot.querySelector('[data-nav="menu"]')?.addEventListener('click', () => {
       screen = 'menu';
@@ -299,6 +382,8 @@ function render(): void {
     });
     overlayRoot.querySelector('[data-action="reset-progress"]')?.addEventListener('click', () => {
       persisted.completedLevels = [];
+      persisted.coins = 0;
+      persisted.starsByLevel = {};
       saveState(persisted);
       render();
     });
@@ -463,8 +548,15 @@ function render(): void {
 
 game = new MagnetGame(canvas, (snap) => {
   latestSnap = snap;
-  if (snap.status === 'won' && !persisted.completedLevels.includes(snap.levelId)) {
-    persisted.completedLevels.push(snap.levelId);
+  if (snap.status === 'won') {
+    const firstClear = !persisted.completedLevels.includes(snap.levelId);
+    if (firstClear) {
+      persisted.completedLevels.push(snap.levelId);
+      persisted.coins += 100;
+    } else {
+      persisted.coins += 25;
+    }
+    persisted.starsByLevel[snap.levelId] = 3;
     saveState(persisted);
   }
   render();
