@@ -73,6 +73,7 @@ const persisted = loadState();
 let screen: Screen = 'menu';
 let returnScreen: Screen = 'menu';
 let previewLevel: LevelConfig | null = null;
+let savedMapScrollTop: number | null = null;
 let latestSnap: GameSnapshot | null = null;
 let game: MagnetGame;
 
@@ -112,6 +113,7 @@ function render(): void {
     overlayRoot.querySelector('[data-nav="map"]')?.addEventListener('click', () => {
       screen = 'map';
       previewLevel = null;
+      savedMapScrollTop = null;
       render();
     });
     overlayRoot.querySelector('[data-nav="settings"]')?.addEventListener('click', () => {
@@ -265,10 +267,14 @@ function render(): void {
     const parallaxEl = overlayRoot.querySelector<HTMLElement>('.map-parallax-bg');
     if (scrollEl && parallaxEl) {
       const syncParallax = () => {
+        savedMapScrollTop = scrollEl.scrollTop;
         parallaxEl.style.transform = `translateY(${-scrollEl.scrollTop * 0.3}px)`;
       };
       scrollEl.addEventListener('scroll', syncParallax, { passive: true });
-      if (!previewLevel) {
+      if (savedMapScrollTop !== null) {
+        scrollEl.scrollTop = savedMapScrollTop;
+        parallaxEl.style.transform = `translateY(${-savedMapScrollTop * 0.3}px)`;
+      } else if (!previewLevel) {
         const focusIdx = Math.max(0, nextId - 1);
         const focusY = getLevelY(focusIdx);
         requestAnimationFrame(() => {
@@ -302,10 +308,13 @@ function render(): void {
       });
     });
     overlayRoot.querySelector('[data-start-lvl]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
       const idx = Number((e.currentTarget as HTMLElement).dataset.startLvl);
       previewLevel = null;
+      savedMapScrollTop = null;
       screen = 'game';
       game.loadLevel(idx);
+      render();
     });
     return;
   }
@@ -467,6 +476,7 @@ function render(): void {
     });
     overlayRoot.querySelector('[data-action="map"]')?.addEventListener('click', () => {
       screen = 'map';
+      savedMapScrollTop = null;
       render();
     });
     overlayRoot.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
