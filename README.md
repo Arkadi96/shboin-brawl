@@ -29,8 +29,13 @@ A portrait `9:16` 2D casual puzzle game built with **TypeScript**, **HTML5 Canva
 
 ### Local Relative Difficulty vs. Global Complexity Trend
 Levels use **two orthogonal difficulty dimensions**:
-1. **Global Complexity Trend (Level 1 → Level 10):** Grid dimensions (`14×14` → `28×28`), color count (`3` → `7`), Active Slot count (`1` → `3`), and garage width (`2×2` → `5×2`) trend upward across the progression. For example, a late-game `Easy` level can have more colors and a larger board than an early-game `Hard` level.
-2. **Local Relative Difficulty Badge (`difficulty`):** Each level carries a relative difficulty rating (`🟢 Easy`, `🟡 Medium`, `🔥 Hard`, `💀 Boss`) shown on the **Level Map** and **Pre-Level Preview** before starting, allowing breather levels (e.g., Lv.6 `Mushroom House` as `Easy`) between tougher tactical puzzles (e.g., Lv.3–4 `Hard`, Lv.10 `Christmas Tree` as `Boss`).
+1. **Global Complexity Trend (Level 1 → Level 20):** Grid dimensions (`14×14` → `30×30`), color count (`3` → `7`), Active Slot count (`1` → `3`), and garage width (`2×2` → `5×2`) trend upward across the progression. For example, a late-game `Easy` level can have more colors and a larger board than an early-game `Hard` level.
+2. **Local Relative Difficulty Badge (`difficulty`):** Each level carries a relative difficulty rating (`🟢 Easy`, `🟡 Medium`, `🔥 Hard`, `💀 Boss`) shown on the **Level Map** and **Pre-Level Preview** before starting, allowing breather levels (e.g., Lv.6 `Mushroom House`, Lv.14 `Cupcake` as `Easy`) between tougher tactical puzzles (e.g., Lv.10 `Christmas Tree` and Lv.20 `Grand Castle` as `Boss`).
+
+### Wooden Crates & Occasional Obstruction Pacing (Level 10+)
+- **Wooden Crates (`kind: 'crate'`, `'X'` in level art):** Introduced at **Level 10 (`Christmas Tree`)**. Crates block their column (they cannot be pulled directly by magnets) and shatter automatically when any orthogonally adjacent bead (`left`, `right`, `up`, `down`) is pulled (`+25` score).
+- **Occasional Pacing Rule:** Newly introduced mechanics are mandatory for the first few levels right after introduction (Levels 10–13: `Christmas Tree`, `Anchor`, `Owl`, `Lighthouse`), then mixed occasionally with clean breather levels (Levels 14–20: crates on `Knight Shield`, `Royal Crown`, `Octopus`, `Grand Castle`; clean on `Cupcake`, `Desert Cactus`, `Hot Air Balloon`).
+- **First-Move Tutorial System:** Levels with `tutorialId` display a compact 2.5D tutorial banner (`seenTutorials` persisted in `localStorage`) explaining the new item and highlighting the suggested first garage magnet (`👆 PICK`) until the player taps a magnet.
 
 ### Why `slotCount < colorCount` Matters
 Every level has strictly fewer Active Slots than colors (`slotCount < colorCount`). Picking buried colors or oversized capacities too early fills the limited slots with parked magnets and causes **Slot Deadlock**.
@@ -49,8 +54,8 @@ Every level has strictly fewer Active Slots than colors (`slotCount < colorCount
 
 ## 4. Menus, Persistence & Settings (`main.ts`, `SoundFX.ts`)
 
-- **Main Menu:** Displays completion progress (`X / 10 Levels Completed`), **`▶ PLAY`** (opens Level Map), and **`⚙️ SETTINGS`**.
-- **Winding Level Map:** Candy Crush / Chess.com-style S-curve path showing all 10 levels, lock/completion states, and difficulty icon badges (`🟢`, `🟡`, `🔥`, `💀`). Tapping any unlocked node opens a **Pre-Level Preview** with difficulty badge and grid/slot specs.
+- **Main Menu:** Displays total Stars/Coins, **`▶ PLAY`**, **`🗺️ LEVELS`**, **`🛍️ SHOP`**, **`🚫 NO ADS`**, and **`⚙️`** Settings.
+- **2.5D Winding Level Map:** Bottom-to-top S-curve path showing all 20 levels with Chapter 1 (`Level 10`) & Chapter 2 (`Level 20`) milestone banners, lock/completion states, and difficulty badges (`🟢`, `🟡`, `🔥`, `💀`). Tapping any unlocked node opens a **Pre-Level Preview** with difficulty badge, feature tag (e.g. `📦 Wood Crates`), and grid/slot specs.
 - **Settings Menu:**
   - **Audio:** Volume slider (`0%–100%`), `Test` SFX button, and Mute toggle.
   - **Developer & Testing (Temporary):** `Developer Mode` toggle (unlocks all levels on the map and shows the in-game `#dev-bar` level switcher) and `Reset Progress`.

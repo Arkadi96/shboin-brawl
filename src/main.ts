@@ -20,6 +20,7 @@ interface PersistedState {
   muted: boolean;
   haptics: boolean;
   devMode: boolean;
+  seenTutorials: string[];
 }
 
 const STORAGE_KEY = 'magnet_sweep_state_v1';
@@ -48,6 +49,7 @@ function loadState(): PersistedState {
         muted: Boolean(parsed.muted),
         haptics: typeof parsed.haptics === 'boolean' ? parsed.haptics : true,
         devMode: Boolean(parsed.devMode),
+        seenTutorials: Array.isArray(parsed.seenTutorials) ? parsed.seenTutorials : [],
       };
     }
   } catch {
@@ -61,6 +63,7 @@ function loadState(): PersistedState {
     muted: false,
     haptics: true,
     devMode: false,
+    seenTutorials: [],
   };
 }
 
@@ -79,6 +82,7 @@ let previewLevel: LevelConfig | null = null;
 let savedMapScrollTop: number | null = null;
 let latestSnap: GameSnapshot | null = null;
 let lastModalKey = '';
+let dismissedTutorialKey = '';
 let toastTimer = 0;
 let game: MagnetGame;
 
@@ -209,7 +213,10 @@ function render(): void {
 
   if (screen === 'map') {
     const nextId = getNextPlayableLevelId();
-    const xOffsets = [50, 72, 52, 26, 48, 74, 54, 28, 50, 50];
+    const xOffsets = [
+      50, 72, 52, 26, 48, 74, 54, 28, 50, 50,
+      72, 50, 26, 48, 74, 52, 26, 48, 70, 50,
+    ];
     const stepY = 112;
     const topPad = 140;
     const bottomPad = 110;
@@ -283,12 +290,16 @@ function render(): void {
       `;
     }).join('');
 
+    const ch1BannerY = getLevelY(Math.min(9, LEVELS.length - 1)) - 76;
     const bossBannerY = getLevelY(LEVELS.length - 1) - 78;
     const startBannerY = getLevelY(0) + 64;
 
     const previewHtml = previewLevel
       ? (() => {
           const dm = DIFF_META[previewLevel.difficulty];
+          const featHtml = previewLevel.featureTag
+            ? `<div class="feature-pill">${previewLevel.featureTag}</div>`
+            : '';
           return `
             <div class="modal-backdrop" data-close-preview="1">
               <div class="modal-card ${popCls} preview-card">
@@ -296,6 +307,7 @@ function render(): void {
                 <div class="modal-ribbon">LEVEL ${previewLevel.id}</div>
                 <div class="modal-well">
                   <div class="diff-pill ${dm.cls}">${dm.badge}</div>
+                  ${featHtml}
                   <h2 class="preview-name">${previewLevel.name}</h2>
                   <p class="preview-specs">
                     ${previewLevel.cols}×${previewLevel.rows} Grid • ${previewLevel.colorCount} Colors<br/>
@@ -334,7 +346,10 @@ function render(): void {
               ${svgLines}
             </svg>
             <div class="milestone-banner boss-banner" style="top:${bossBannerY}px;">
-              🏆 CHAPTER 1 BOSS • CHECKPOINT CHEST
+              🏆 CHAPTER 2 BOSS • CHECKPOINT CHEST
+            </div>
+            <div class="milestone-banner" style="top:${ch1BannerY}px;">
+              📦 CHAPTER 1 BOSS • WOODEN CRATES
             </div>
             ${nodesHtml}
             <div class="milestone-banner start-banner" style="top:${startBannerY}px;">
@@ -505,6 +520,8 @@ function render(): void {
       persisted.completedLevels = [];
       persisted.coins = 0;
       persisted.starsByLevel = {};
+      persisted.seenTutorials = [];
+      dismissedTutorialKey = '';
       saveState(persisted);
       showToast('Progress reset');
     });
@@ -519,24 +536,45 @@ function render(): void {
   const dm = DIFF_META[snap.difficulty];
 
   if (snap.status === 'playing') {
-    if (!snap.devMode) {
+    const showTutorial = Boolean(
+      snap.tutorialId &&
+        !persisted.seenTutorials.includes(snap.tutorialId) &&
+        dismissedTutorialKey !== snap.tutorialId
+    );
+
+    if (!snap.devMode && !showTutorial) {
       overlayRoot.innerHTML = '';
       return;
     }
+
     const curIdx = snap.levelId - 1;
-    overlayRoot.innerHTML = `
-      <div id="dev-bar" class="dev-bar">
-        <button class="dev-btn" data-dev-action="prev">◀</button>
-        <select class="dev-select" data-dev-action="select">
-          ${LEVELS.map(
-            (lvl, i) =>
-              `<option value="${i}" ${lvl.id === snap.levelId ? 'selected' : ''}>L${lvl.id}: ${lvl.name}</option>`
-          ).join('')}
-        </select>
-        <button class="dev-btn" data-dev-action="next">▶</button>
-        <button class="dev-btn" data-dev-action="reset">Reset</button>
-      </div>
-    `;
+    const devBarHtml = snap.devMode
+      ? `<div id="dev-bar" class="dev-bar">
+          <button class="dev-btn" data-dev-action="prev">◀</button>
+          <select class="dev-select" data-dev-action="select">
+            ${LEVELS.map(
+              (lvl, i) =>
+                `<option value="${i}" ${lvl.id === snap.levelId ? 'selected' : ''}>L${lvl.id}: ${lvl.name}</option>`
+            ).join('')}
+          </select>
+          <button class="dev-btn" data-dev-action="next">▶</button>
+          <button class="dev-btn" data-dev-action="reset">Reset</button>
+        </div>`
+      : '';
+
+    const tutorialHtml = showTutorial
+      ? `<div class="tutorial-banner pop-in">
+          <div class="tutorial-head">
+            <span class="tutorial-badge">NEW ITEM</span>
+            <span class="tutorial-title">📦 ${snap.tutorialTitle ?? 'TUTORIAL'}</span>
+          </div>
+          <p class="tutorial-text">${snap.tutorialHint ?? ''}</p>
+          <button class="btn primary tutorial-ok" data-tut-dismiss="${snap.tutorialId}">Got it!</button>
+        </div>`
+      : '';
+
+    overlayRoot.innerHTML = `${devBarHtml}${tutorialHtml}`;
+
     overlayRoot.querySelector('[data-dev-action="prev"]')?.addEventListener('click', () => {
       game.loadLevel(curIdx - 1);
     });
@@ -550,6 +588,17 @@ function render(): void {
       });
     overlayRoot.querySelector('[data-dev-action="reset"]')?.addEventListener('click', () => {
       game.retryLevel();
+    });
+    overlayRoot.querySelector<HTMLElement>('[data-tut-dismiss]')?.addEventListener('click', (e) => {
+      const id = (e.currentTarget as HTMLElement).dataset.tutDismiss;
+      if (id) {
+        if (!persisted.seenTutorials.includes(id)) {
+          persisted.seenTutorials.push(id);
+        }
+        dismissedTutorialKey = id;
+        saveState(persisted);
+      }
+      render();
     });
     return;
   }

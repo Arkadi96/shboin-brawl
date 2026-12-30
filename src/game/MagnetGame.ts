@@ -42,6 +42,7 @@ export class MagnetGame {
   private waveRunning = false;
   private pulseTime = 0;
   private colShiftAnim: number[] = [];
+  private tutorialHighlightCol: number | null = null;
 
   private rafId = 0;
   private lastTime = performance.now();
@@ -110,6 +111,21 @@ export class MagnetGame {
     this.colShiftAnim = Array<number>(gCols).fill(0);
     this.status = 'playing';
     if (index === 0) this.score = 0;
+
+    if (this.level.tutorialId) {
+      const exposed = this.getExposedBottomColors();
+      let suggested = 0;
+      for (let c = 0; c < gCols; c++) {
+        const topMag = this.queueColumns[c]?.[0];
+        if (topMag && exposed.has(topMag.colorId)) {
+          suggested = c;
+          break;
+        }
+      }
+      this.tutorialHighlightCol = suggested;
+    } else {
+      this.tutorialHighlightCol = null;
+    }
 
     this.handleResize();
     this.emitSnapshot();
@@ -327,6 +343,7 @@ export class MagnetGame {
     const mag = this.queueColumns[col]?.shift();
     if (!mag) return;
 
+    this.tutorialHighlightCol = null;
     mag.slotIndex = emptySlotIdx;
     mag.state = 'parked';
     this.activeSlots[emptySlotIdx] = mag;
@@ -421,6 +438,7 @@ export class MagnetGame {
       pulseTime: this.pulseTime,
       devMode: this.devMode,
       colShiftAnim: this.colShiftAnim,
+      tutorialHighlightCol: this.tutorialHighlightCol,
     });
 
     this.rafId = requestAnimationFrame(this.loop);
@@ -733,6 +751,9 @@ export class MagnetGame {
       levelName: this.level.name,
       difficulty: this.level.difficulty,
       featureTag: this.level.featureTag,
+      tutorialId: this.level.tutorialId,
+      tutorialTitle: this.level.tutorialTitle,
+      tutorialHint: this.level.tutorialHint,
       score: this.score,
       status: this.status,
       remainingBeads: this.getRemainingBeadCount(),

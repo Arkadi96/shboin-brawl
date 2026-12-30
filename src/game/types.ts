@@ -68,6 +68,9 @@ export interface LevelConfig {
   colorCount: number;
   difficulty: LevelDifficulty;
   featureTag?: string;
+  tutorialId?: string;
+  tutorialTitle?: string;
+  tutorialHint?: string;
   grid: Array<Array<CellSpec | null>>; // [col][row], row 0 = bottom
 }
 
@@ -85,6 +88,9 @@ export interface GameSnapshot {
   levelName: string;
   difficulty: LevelDifficulty;
   featureTag?: string;
+  tutorialId?: string;
+  tutorialTitle?: string;
+  tutorialHint?: string;
   score: number;
   status: GameStatus;
   remainingBeads: number;

@@ -44,6 +44,7 @@ export interface RenderState {
   pulseTime: number;
   devMode: boolean;
   colShiftAnim: number[];
+  tutorialHighlightCol: number | null;
 }
 
 export class Renderer {
@@ -768,6 +769,38 @@ export class Renderer {
       }
 
       ctx.restore();
+
+      if (state.tutorialHighlightCol === c && canPick && colQueue.length > 0) {
+        const pulse = 0.5 + 0.5 * Math.sin(state.pulseTime * 7);
+        ctx.save();
+        ctx.strokeStyle = `rgba(250, 204, 21, ${0.65 + pulse * 0.35})`;
+        ctx.lineWidth = 2.5 + pulse * 1.5;
+        ctx.shadowColor = 'rgba(250, 204, 21, 0.75)';
+        ctx.shadowBlur = 10 + pulse * 8;
+        ctx.beginPath();
+        ctx.roundRect(topR.x - 2, topR.y - 2, topR.w + 4, topR.h + 4, 12);
+        ctx.stroke();
+
+        // Floating "PICK" pill above highlighted garage slot
+        const pillW = Math.max(48, topR.w * 0.92);
+        const pillH = 18;
+        const px = topR.x + topR.w / 2 - pillW / 2;
+        const py = topR.y - pillH - 4 - pulse * 3;
+        ctx.shadowBlur = 6;
+        ctx.shadowColor = 'rgba(0,0,0,0.45)';
+        ctx.fillStyle = '#FACC15';
+        ctx.beginPath();
+        ctx.roundRect(px, py, pillW, pillH, 9);
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#182430';
+        ctx.font = '900 9px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('👆 PICK', px + pillW / 2, py + pillH / 2 + 0.5);
+        ctx.restore();
+      }
     }
   }
 

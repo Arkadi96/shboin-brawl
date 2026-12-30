@@ -24,7 +24,12 @@ function parseArt(rowsTopToBottom: string[]): Array<Array<CellSpec | null>> {
     const row = height - 1 - topR; // row = 0 is bottom
     const line = rowsTopToBottom[topR];
     for (let col = 0; col < width; col++) {
-      const color = CHAR_MAP[line[col]] ?? null;
+      const ch = line[col];
+      if (ch === 'X') {
+        grid[col][row] = { kind: 'crate' };
+        continue;
+      }
+      const color = CHAR_MAP[ch] ?? null;
       if (color) {
         grid[col][row] = { kind: 'bead', colorId: color, frozen: false };
       }
@@ -227,7 +232,7 @@ const HOLIDAY_BELL_ART = [
   '......................',
 ];
 
-// Level 10: 28x28 Christmas Tree (7 colors: mainly G pine, O trunk, Y star, R/B/K/P ornaments | 4 slots)
+// Level 10: 28x28 Christmas Tree (7 colors + Wooden Crates | 3 slots)
 const CHRISTMAS_TREE_ART = [
   '............................',
   '.............YY.............',
@@ -250,13 +255,297 @@ const CHRISTMAS_TREE_ART = [
   '.......GGPGGGGGGGGYGG.......',
   '......GGGGGGGGBGGGGGGG......',
   '.....GGKGGGGGGGGGGGRGGG.....',
-  '....GGGGGGGGGGGGGGGGGGGG....',
+  '....GGGXGGGGGGGGGGGGXGGG....',
   '...GGGGGYGGGGGGGGGGPGGGGG...',
   '..GGGGGGGGGRGGGGKGGGGGGGGG..',
-  '..GGGGGGGGGGGGGGGGGGGGGGGG..',
+  '..GGGXGGGGGGGGGGGGGGGGXGGG..',
+  '..........XOOOOOOX..........',
+  '..........XOOOOOOX..........',
   '...........OOOOOO...........',
-  '...........OOOOOO...........',
-  '...........OOOOOO...........',
+];
+
+// Level 11: 20x20 Anchor (4 colors + Wooden Crates | 2 slots)
+const ANCHOR_ART = [
+  '....................',
+  '........YYYY........',
+  '.......YY..YY.......',
+  '.......YY..YY.......',
+  '........YYYY........',
+  '.........BB.........',
+  '.....BBBBBBBBBB.....',
+  '.....BBTTTTTTBB.....',
+  '.........BB.........',
+  '.........BB.........',
+  '....OO...BB...OO....',
+  '...OOOB..BB..BOOO...',
+  '...OO.BB.BB.BB.OO...',
+  '.....XBBBBBBBBX.....',
+  '......BBBBBBBB......',
+  '.......BBTTBB.......',
+  '.......XBBBBX.......',
+  '.........BB.........',
+  '....................',
+  '....................',
+];
+
+// Level 12: 22x22 Owl (5 colors + Wooden Crates | 2 slots)
+const OWL_ART = [
+  '......................',
+  '....OO..........OO....',
+  '....OOO..OOOO..OOO....',
+  '.....OOOOOOOOOOOO.....',
+  '....OOOYYOOOOYYOOO....',
+  '....OOYKKYOOYKKYOO....',
+  '....OOOYYOOOOYYOOO....',
+  '.....OOOOOYYOOOOO.....',
+  '.....OOOOOYYOOOOO.....',
+  '....OOOOPPPPPPOOOO....',
+  '....OOOPPPPPPPPOOO....',
+  '....OOOPPYPPYPPPOO....',
+  '....OOOPPPPPPPPOOO....',
+  '.....OOOPPPPPPOOO.....',
+  '.....XOOOOPPPPOOX.....',
+  '......OOOOOOOOOO......',
+  '.......YY....YY.......',
+  '..GGGGGGGGGGGGGGGGGG..',
+  '...GGXGGGGGGGGGGXGG...',
+  '......................',
+  '......................',
+  '......................',
+];
+
+// Level 13: 22x22 Lighthouse (5 colors + Wooden Crates | 2 slots)
+const LIGHTHOUSE_ART = [
+  '......................',
+  '..........RR..........',
+  '.........RRRR.........',
+  '........RRRRRR........',
+  '........YYYYYY........',
+  '.......YYTTTTYY.......',
+  '........YYYYYY........',
+  '........OOOOOO........',
+  '........RRRRRR........',
+  '........OOOOOO........',
+  '.......RRRRRRRR.......',
+  '.......OOOOOOOO.......',
+  '.......RRRTTTRR.......',
+  '......OOOOOOXOOO......',
+  '......RRRRRRRRRR......',
+  '.....XOOOOOOOOOOX.....',
+  '.....RRRRRRRRRRRR.....',
+  '..BBBBBBBBBBBBBBBBBB..',
+  '.BBTTBBBBTTBBBBTTBBBB.',
+  '..BBBBBBBBBBBBBBBBBB..',
+  '......................',
+  '......................',
+];
+
+// Level 14: 22x22 Cupcake (5 colors, no crates | 2 slots)
+const CUPCAKE_ART = [
+  '......................',
+  '..........RR..........',
+  '.........RRRR.........',
+  '..........RR..........',
+  '.......KKKKKKKK.......',
+  '.....KKKKYKKKKKKK.....',
+  '....KKKKKKPPPPKKKK....',
+  '...KKYKKPPPPPPPPKKK...',
+  '...KKKKPPPPYYPPPPKK...',
+  '....KKPPPPPPPPPPKK....',
+  '....KKKKKKKKKKKKKK....',
+  '.....OOOOOOOOOOOO.....',
+  '.....OOYOOOOOOYOO.....',
+  '.....OOOOOOOOOOOO.....',
+  '......OOYOOOOYOO......',
+  '......OOOOOOOOOO......',
+  '......OOYOOOOYOO......',
+  '.......OOOOOOOO.......',
+  '.......OOOOOOOO.......',
+  '......................',
+  '......................',
+  '......................',
+];
+
+// Level 15: 24x24 Knight Shield (5 colors + Wooden Crates | 2 slots)
+const SHIELD_ART = [
+  '........................',
+  '......YYYYYYYYYYYY......',
+  '....YYYYBBBBBBBBYYYY....',
+  '...YYYBBBBBBBBBBBBYYY...',
+  '...YYBBBBBYYYYBBBBBBY...',
+  '...YYBBBBYYYYYYBBBBBY...',
+  '...YYBBBBBBBBBBBBBBBY...',
+  '...YYRRRRRYYYYBBBBBBY...',
+  '...YYRRRRRRRRRBBBBBBY...',
+  '...YYRRRRRRRRRBBBBBBY...',
+  '....YRRRRRPPPPRRRRRY....',
+  '....YRRRRPPPPPPPPPYY....',
+  '.....YRRRPPPPPPPRRY.....',
+  '.....XYTTTTTTTTTTYX.....',
+  '......YTTTTTTTTTTY......',
+  '......XYBBBBBBBBYX......',
+  '.......YYBBBBBBYY.......',
+  '........YYBBBBYY........',
+  '.........YYBBYY.........',
+  '..........YYYY..........',
+  '...........YY...........',
+  '........................',
+  '........................',
+  '........................',
+];
+
+// Level 16: 24x24 Desert Cactus (5 colors, no crates | 2 slots)
+const CACTUS_ART = [
+  '........................',
+  '..........KKKK..........',
+  '.........KKYYKK.........',
+  '..........GGGG..........',
+  '.........GGGGGG.........',
+  '...KK....GGTTGG....KK...',
+  '..GGGG...GGGGGG...GGGG..',
+  '..GGGG...GGTTGG...GGGG..',
+  '..GGTG...GGGGGG...GTGG..',
+  '..GGGGGGGGGGGGGGGGGGGG..',
+  '...GGGGGGGGTTGGGGGGGG...',
+  '....GGGGGGGGGGGGGGGG....',
+  '.........GGGGGG.........',
+  '.........GGTTGG.........',
+  '.........GGGGGG.........',
+  '......OOOOOOOOOOOO......',
+  '.....OOOOOOOOOOOOOO.....',
+  '.....OOYYYYYYYYYYOO.....',
+  '......OOOOOOOOOOOO......',
+  '......OOOOOOOOOOOO......',
+  '.......OOOOOOOOOO.......',
+  '.......OOOOOOOOOO.......',
+  '........................',
+  '........................',
+];
+
+// Level 17: 26x26 Royal Crown (6 colors + Wooden Crates | 3 slots)
+const CROWN_ART = [
+  '..........................',
+  '............YY............',
+  '.....YY....YYYY....YY.....',
+  '....YYYY...YOOY...YYYY....',
+  '.....YY....YYYY....YY.....',
+  '....PPPP....YY....PPPP....',
+  '...PPPPPP..PPPP..PPPPPP...',
+  '...PPYYPP.PPPPPP.PPYYPP...',
+  '..YYYYYYYYYYYYYYYYYYYYYY..',
+  '..YYOOYYRRYYBBYYGGYYOOYY..',
+  '..YYYYYYRRYYBBYYGGYYYYYY..',
+  '..YYOOOOYYYYYYYYYYYYOOYY..',
+  '...YYYYYYYYYYYYYYYYYYYY...',
+  '...YYXYYYYRRYYGGYYYYXYY...',
+  '...YYYYYYYYYYYYYYYYYYYY...',
+  '....YYOOOOYYYYYYOOOOYY....',
+  '....YYYYYYYYYYYYYYYYYY....',
+  '....XYYYYYYYYYYYYYYYYX....',
+  '.....OOOOOOOOOOOOOOOO.....',
+  '.....OOYYOOYYOOYYOOYY.....',
+  '......OOOOOOOOOOOOOO......',
+  '..........................',
+  '..........................',
+  '..........................',
+  '..........................',
+  '..........................',
+];
+
+// Level 18: 26x26 Hot Air Balloon (6 colors, no crates | 3 slots)
+const BALLOON_ART = [
+  '..........................',
+  '.........RRRRRRRR.........',
+  '.......RRRRYYYYRRRR.......',
+  '.....RRRYYYYYYYYYYRRR.....',
+  '....RRRYYTTTTTTTTYYRRR....',
+  '...RRRYYTTPPPPPPTTYYRRR...',
+  '...RRYYTTPPPPPPPPTTYYRR...',
+  '...RRYYTTPPYYYYPPTTYYRR...',
+  '...RRYYTTPPPPPPPPTTYYRR...',
+  '...RRRYYTTPPPPPPTTYYRRR...',
+  '....RRRYYTTTTTTTTYYRRR....',
+  '.....RRRYYYYYYYYYYRRR.....',
+  '......RRRRRYYYYRRRRR......',
+  '.......BBBBBBBBBBBB.......',
+  '........BBBBBBBBBB........',
+  '.........BB....BB.........',
+  '.........OO....OO.........',
+  '........OOOOOOOOOO........',
+  '........OOYYYYYYOO........',
+  '........OOOOOOOOOO........',
+  '.........OOOOOOOO.........',
+  '..........................',
+  '..........................',
+  '..........................',
+  '..........................',
+  '..........................',
+];
+
+// Level 19: 28x28 Octopus (6 colors + Wooden Crates | 3 slots)
+const OCTOPUS_ART = [
+  '............................',
+  '.........PPPPPPPPPP.........',
+  '.......PPPPPPPPPPPPPP.......',
+  '......PPPPKKPPPPKKPPPP......',
+  '.....PPPPPPPPPPPPPPPPPP.....',
+  '.....PPPPYYPPPPPPYYPPPP.....',
+  '....PPPPYBBYPPPPYBBYPPPP....',
+  '....PPPPPPPPPPPPPPPPPPPP....',
+  '.....PPPPPPKKKKKKPPPPPP.....',
+  '......PPPPPPPPPPPPPPPP......',
+  '.....PPPPPPPPPPPPPPPPPP.....',
+  '....PPPKKPPPPPPPPPPKKPPP....',
+  '...PPPKKPP..PPPP..PPKKPPP...',
+  '..PPPPPP....PPPP....PPPPPP..',
+  '..PPP..PP..PPPPPP..PP..PPP..',
+  '..PP...PP..PP..PP..PP...PP..',
+  '..PPX..PP..PP..PP..PP..XPP..',
+  '...PP..PP..PP..PP..PP..PP...',
+  '...TT..TT..PP..PP..TT..TT...',
+  '..TTTT....XPP..PPX....TTTT..',
+  '...TT......OO..OO......TT...',
+  '..........OOOOOOOO..........',
+  '............................',
+  '............................',
+  '............................',
+  '............................',
+  '............................',
+  '............................',
+];
+
+// Level 20: 30x30 Grand Castle (7 colors + Wooden Crates | 3 slots - Chapter 2 Boss)
+const CASTLE_ART = [
+  '..............................',
+  '....RR..................RR....',
+  '....RRR......RR........RRR....',
+  '....BB.......RRR.......BB.....',
+  '...BBBB......BB.......BBBB....',
+  '..BBBBBB....BBBB.....BBBBBB...',
+  '..TTTTTT...BBBBBB....TTTTTT...',
+  '..TTTTTT...TTTTTT....TTTTTT...',
+  '..TTYYTT...TTYYTT....TTYYTT...',
+  '..TTTTTT...TTTTTT....TTTTTT...',
+  '..TTTTTTPPPTTTTTTPPPPTTTTTT...',
+  '..TTTTTTTTTTTTTTTTTTTTTTTTT...',
+  '..TTBTTTTTTYYTTYYTTTTTTBTTT...',
+  '..TTTTTTTTTTTTTTTTTTTTTTTTT...',
+  '..TTTTTPPPTTTTTTTTTPPPTTTTT...',
+  '..TTTTTTTTTTOOOOTTTTTTTTTTT...',
+  '..TTXTTTTTTOOOOOOTTTTTTXTTT...',
+  '..TTTTTTTTTOOOOOOTTTTTTTTTT...',
+  '..TTTTTTTTTOOYOOOTTTTTTTTTT...',
+  '..TTXTTTTTTOOOOOOTTTTTTXTTT...',
+  '..TTTTTTTTTOOOOOOTTTTTTTTTT...',
+  '.GGGGGGGGGGXOOOOXGGGGGGGGGGG..',
+  '.GGGGGGGGGGGGGGGGGGGGGGGGGGG..',
+  '..GGGGGGGGGGGGGGGGGGGGGGGGG...',
+  '..............................',
+  '..............................',
+  '..............................',
+  '..............................',
+  '..............................',
+  '..............................',
 ];
 
 interface LevelBlueprint {
@@ -266,6 +555,10 @@ interface LevelBlueprint {
   slotCount: number;
   garageCols: number;
   difficulty: LevelDifficulty;
+  featureTag?: string;
+  tutorialId?: string;
+  tutorialTitle?: string;
+  tutorialHint?: string;
   art: string[];
 }
 
@@ -279,7 +572,29 @@ const BLUEPRINTS: LevelBlueprint[] = [
   { name: 'Butterfly', cols: 20, rows: 20, slotCount: 2, garageCols: 4, difficulty: 'hard', art: BUTTERFLY_ART },
   { name: 'Sailboat', cols: 20, rows: 20, slotCount: 2, garageCols: 4, difficulty: 'medium', art: SAILBOAT_ART },
   { name: 'Holiday Bell', cols: 22, rows: 22, slotCount: 2, garageCols: 5, difficulty: 'hard', art: HOLIDAY_BELL_ART },
-  { name: 'Christmas Tree', cols: 28, rows: 28, slotCount: 3, garageCols: 5, difficulty: 'expert', art: CHRISTMAS_TREE_ART },
+  {
+    name: 'Christmas Tree',
+    cols: 28,
+    rows: 28,
+    slotCount: 3,
+    garageCols: 5,
+    difficulty: 'expert',
+    featureTag: '📦 Wood Crates',
+    tutorialId: 'crate',
+    tutorialTitle: 'WOODEN CRATES',
+    tutorialHint: 'Wooden Crates block their column! Pull an adjacent bead to shatter them. Tap the highlighted magnet first!',
+    art: CHRISTMAS_TREE_ART,
+  },
+  { name: 'Anchor', cols: 20, rows: 20, slotCount: 2, garageCols: 4, difficulty: 'easy', featureTag: '📦 Wood Crates', art: ANCHOR_ART },
+  { name: 'Owl', cols: 22, rows: 22, slotCount: 2, garageCols: 4, difficulty: 'medium', featureTag: '📦 Wood Crates', art: OWL_ART },
+  { name: 'Lighthouse', cols: 22, rows: 22, slotCount: 2, garageCols: 4, difficulty: 'hard', featureTag: '📦 Wood Crates', art: LIGHTHOUSE_ART },
+  { name: 'Cupcake', cols: 22, rows: 22, slotCount: 2, garageCols: 4, difficulty: 'easy', art: CUPCAKE_ART },
+  { name: 'Knight Shield', cols: 24, rows: 24, slotCount: 2, garageCols: 5, difficulty: 'hard', featureTag: '📦 Wood Crates', art: SHIELD_ART },
+  { name: 'Desert Cactus', cols: 24, rows: 24, slotCount: 2, garageCols: 4, difficulty: 'medium', art: CACTUS_ART },
+  { name: 'Royal Crown', cols: 26, rows: 26, slotCount: 3, garageCols: 5, difficulty: 'hard', featureTag: '📦 Wood Crates', art: CROWN_ART },
+  { name: 'Hot Air Balloon', cols: 26, rows: 26, slotCount: 3, garageCols: 5, difficulty: 'medium', art: BALLOON_ART },
+  { name: 'Octopus', cols: 28, rows: 28, slotCount: 3, garageCols: 5, difficulty: 'hard', featureTag: '📦 Wood Crates', art: OCTOPUS_ART },
+  { name: 'Grand Castle', cols: 30, rows: 30, slotCount: 3, garageCols: 5, difficulty: 'expert', featureTag: '📦 Wood Crates', art: CASTLE_ART },
 ];
 
 export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
@@ -312,6 +627,10 @@ export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
     garageCols: bp.garageCols,
     colorCount: seenColors.size,
     difficulty: bp.difficulty,
+    featureTag: bp.featureTag,
+    tutorialId: bp.tutorialId,
+    tutorialTitle: bp.tutorialTitle,
+    tutorialHint: bp.tutorialHint,
     grid,
   };
 });
@@ -364,6 +683,29 @@ export function generateExactMagnetQueue(level: LevelConfig): {
     return -1;
   };
 
+  const shatterAdjacentCrates = (
+    g: Array<Array<CellSpec | null>>,
+    col: number,
+    row: number
+  ): void => {
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const [dc, dr] of dirs) {
+      const nc = col + dc;
+      const nr = row + dr;
+      if (nc >= 0 && nc < level.cols && nr >= 0 && nr < level.rows) {
+        const nb = g[nc][nr];
+        if (nb && nb.kind === 'crate') {
+          g[nc][nr] = null;
+        }
+      }
+    }
+  };
+
   const applySweepLimited = (
     g: Array<Array<CellSpec | null>>,
     color: BeadColor,
@@ -378,6 +720,7 @@ export function generateExactMagnetQueue(level: LevelConfig): {
         const cell = g[c][r];
         if (cell && cell.kind === 'bead' && cell.colorId === color) {
           g[c][r] = null;
+          shatterAdjacentCrates(g, c, r);
           pulled += 1;
           passProgress += 1;
         }
