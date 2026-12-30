@@ -2,6 +2,7 @@ import './styles/main.css';
 import { LEVELS } from './config/levels';
 import { MagnetGame } from './game/MagnetGame';
 import type { GameSnapshot, LevelConfig, LevelDifficulty } from './game/types';
+import { mountLevelEditor } from './ui/LevelEditor';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
 const overlayRoot = document.getElementById('overlay-root');
@@ -10,7 +11,7 @@ if (!canvas || !overlayRoot) {
   throw new Error('Missing #game-canvas or #overlay-root');
 }
 
-type Screen = 'menu' | 'map' | 'settings' | 'game';
+type Screen = 'menu' | 'map' | 'settings' | 'game' | 'editor';
 
 interface PersistedState {
   completedLevels: number[];
@@ -125,7 +126,7 @@ overlayRoot.addEventListener('pointerdown', (e) => {
   const target = e.target as HTMLElement | null;
   if (!target) return;
   const interactive = target.closest(
-    '.btn, .icon-btn, .modal-close-btn, .toggle-switch, .map-node.unlocked'
+    '.btn, .icon-btn, .modal-close-btn, .toggle-switch, .map-node.unlocked, .ed-swatch, .ed-tool-btn, .ed-step-btn'
   );
   if (interactive) {
     game.sound.unlock();
@@ -532,6 +533,24 @@ function render(): void {
     return;
   }
 
+  if (screen === 'editor') {
+    const curIdx = latestSnap.levelId - 1;
+    mountLevelEditor(overlayRoot, curIdx, {
+      onApply: () => {
+        screen = 'game';
+        game.loadLevel(curIdx);
+        render();
+      },
+      onBack: () => {
+        screen = 'game';
+        game.setPaused(true);
+        render();
+      },
+      onToast: showToast,
+    });
+    return;
+  }
+
   // Screen === 'game'
   const snap = latestSnap;
   const dm = DIFF_META[snap.difficulty];
@@ -632,6 +651,7 @@ function render(): void {
           </div>
           <div class="modal-actions">
             <button class="btn primary" data-action="resume">▶ Resume</button>
+            ${snap.devMode ? '<button class="btn gold" data-action="edit-level">🛠️ Edit Level</button>' : ''}
             <button class="btn" data-action="map">🗺️ Level Map</button>
             <button class="btn" data-action="settings">⚙️ Settings</button>
             <button class="btn danger" data-action="retry">↻ Restart Level</button>
@@ -644,6 +664,10 @@ function render(): void {
       el.addEventListener('click', () => {
         game.setPaused(false);
       });
+    });
+    overlayRoot.querySelector('[data-action="edit-level"]')?.addEventListener('click', () => {
+      screen = 'editor';
+      render();
     });
     overlayRoot.querySelector('[data-action="map"]')?.addEventListener('click', () => {
       screen = 'map';
@@ -694,6 +718,10 @@ function render(): void {
     overlayRoot.querySelector('[data-action="next"]')?.addEventListener('click', () => {
       game.nextLevel();
     });
+    overlayRoot.querySelector('[data-action="edit-level"]')?.addEventListener('click', () => {
+      screen = 'editor';
+      render();
+    });
     overlayRoot.querySelector('[data-action="map"]')?.addEventListener('click', () => {
       screen = 'map';
       savedMapScrollTop = null;
@@ -724,6 +752,10 @@ function render(): void {
     `;
     overlayRoot.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
       game.retryLevel();
+    });
+    overlayRoot.querySelector('[data-action="edit-level"]')?.addEventListener('click', () => {
+      screen = 'editor';
+      render();
     });
     overlayRoot.querySelector('[data-action="map"]')?.addEventListener('click', () => {
       screen = 'map';

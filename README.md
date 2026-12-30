@@ -22,7 +22,7 @@ A portrait `9:16` 2D casual puzzle game built with **TypeScript**, **HTML5 Canva
   - **Upper Row:** Selectable magnets (`queueTopRects`).
   - **Lower Row:** Inactive preview magnets (`queueBottomRects`) showing what is queued next in each column.
 - Removing a magnet from column `c` shifts that column vertically upward (`colShiftAnim[c]`), pulling the next magnet in that column into the upper row.
-- **Queue Count Badge:** Each non-empty garage column displays a 2.5D circular badge at its top-right corner showing the total number of magnets remaining in that column.
+- **Queue Count Badge:** Each garage column with hidden queued magnets (`colQueue.length > 2`) displays a 2.5D white circular badge at its top-right corner showing how many invisible magnets remain waiting behind the 2 visible rows, and disappears when none are hidden.
 
 ---
 
@@ -59,7 +59,7 @@ Every level has strictly fewer Active Slots than colors (`slotCount < colorCount
 - **2.5D Winding Level Map:** Bottom-to-top S-curve path showing all 20 levels with Chapter 1 (`Level 10`) & Chapter 2 (`Level 20`) milestone banners, lock/completion states, and difficulty badges (`🟢`, `🟡`, `🔥`, `💀`). Tapping any unlocked node opens a **Pre-Level Preview** with difficulty badge, feature tag (e.g. `📦 Wood Crates`), and grid/slot specs.
 - **Settings Menu:**
   - **Audio:** Volume slider (`0%–100%`), `Test` SFX button, and Mute toggle.
-  - **Developer & Testing (Temporary):** `Developer Mode` toggle (unlocks all levels on the map and shows the in-game `#dev-bar` level switcher) and `Reset Progress`.
+  - **Developer & Testing (Temporary):** `Developer Mode` toggle (unlocks all levels on the map, shows the in-game `#dev-bar` level switcher, and enables the **`🛠️ Edit Level`** button in the Pause menu to paint/erase beads, toggle Wooden Crates or Ice Freeze, adjust Slots/Garage/Grid Size, reset, or copy ASCII art) and `Reset Progress`.
 - **Persistence:** Stored in `localStorage` under key `magnet_sweep_state_v1` (`completedLevels`, `volume`, `muted`, `devMode`).
 
 ---

@@ -783,33 +783,36 @@ export class Renderer {
 
       ctx.restore();
 
-      // 2.5D circular queue-count badge at top-right of each column
-      const bx = topR.x + topR.w - 3;
-      const by = topR.y + 3;
-      const br = 9.5;
-      ctx.save();
-      ctx.fillStyle = 'rgba(8, 15, 24, 0.55)';
-      ctx.beginPath();
-      ctx.arc(bx + 1, by + 2, br, 0, Math.PI * 2);
-      ctx.fill();
+      // 2.5D circular hidden-queue count badge at top-right of each column
+      const hiddenCount = colQueue.length - 2;
+      if (hiddenCount > 0) {
+        const bx = topR.x + topR.w - 3;
+        const by = topR.y + 3;
+        const br = 9.5;
+        ctx.save();
+        ctx.fillStyle = 'rgba(8, 15, 24, 0.55)';
+        ctx.beginPath();
+        ctx.arc(bx + 1, by + 2, br, 0, Math.PI * 2);
+        ctx.fill();
 
-      const badgeGrad = ctx.createRadialGradient(bx - 3, by - 3, 1, bx, by, br);
-      badgeGrad.addColorStop(0, '#FFFFFF');
-      badgeGrad.addColorStop(1, '#E2E8F0');
-      ctx.fillStyle = badgeGrad;
-      ctx.strokeStyle = '#1E293B';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(bx, by, br, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+        const badgeGrad = ctx.createRadialGradient(bx - 3, by - 3, 1, bx, by, br);
+        badgeGrad.addColorStop(0, '#FFFFFF');
+        badgeGrad.addColorStop(1, '#E2E8F0');
+        ctx.fillStyle = badgeGrad;
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
 
-      ctx.fillStyle = '#0F172A';
-      ctx.font = '900 10px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${colQueue.length}`, bx, by + 0.5);
-      ctx.restore();
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '900 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${hiddenCount}`, bx, by + 0.5);
+        ctx.restore();
+      }
 
       if (state.tutorialHighlightCol === c && canPick && colQueue.length > 0) {
         const pulse = 0.5 + 0.5 * Math.sin(state.pulseTime * 7);
