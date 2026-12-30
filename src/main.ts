@@ -2,7 +2,7 @@ import './styles/main.css';
 import { LEVELS } from './config/levels';
 import { MagnetGame } from './game/MagnetGame';
 import type { GameSnapshot, LevelConfig, LevelDifficulty } from './game/types';
-import { mountLevelEditor } from './ui/LevelEditor';
+import { clearAllSavedCustomLevels, loadSavedCustomLevels, mountLevelEditor } from './ui/LevelEditor';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
 const overlayRoot = document.getElementById('overlay-root');
@@ -126,7 +126,7 @@ overlayRoot.addEventListener('pointerdown', (e) => {
   const target = e.target as HTMLElement | null;
   if (!target) return;
   const interactive = target.closest(
-    '.btn, .icon-btn, .modal-close-btn, .toggle-switch, .map-node.unlocked, .ed-swatch, .ed-tool-btn, .ed-step-btn'
+    '.btn, .icon-btn, .modal-close-btn, .toggle-switch, .map-node.unlocked, .ed-swatch, .ed-tool-btn, .ed-step-btn, .ed-queue-toggle, .ed-refresh-btn, .ed-q-btn, .ed-q-color'
   );
   if (interactive) {
     game.sound.unlock();
@@ -524,6 +524,7 @@ function render(): void {
       persisted.seenTutorials = [];
       dismissedTutorialKey = '';
       game.setSeenTutorials([]);
+      clearAllSavedCustomLevels();
       saveState(persisted);
       showToast('Progress reset');
     });
@@ -765,6 +766,8 @@ function render(): void {
     });
   }
 }
+
+loadSavedCustomLevels();
 
 game = new MagnetGame(canvas, (snap) => {
   const isInitial = latestSnap === null;

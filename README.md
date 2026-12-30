@@ -59,7 +59,7 @@ Every level has strictly fewer Active Slots than colors (`slotCount < colorCount
 - **2.5D Winding Level Map:** Bottom-to-top S-curve path showing all 20 levels with Chapter 1 (`Level 10`) & Chapter 2 (`Level 20`) milestone banners, lock/completion states, and difficulty badges (`🟢`, `🟡`, `🔥`, `💀`). Tapping any unlocked node opens a **Pre-Level Preview** with difficulty badge, feature tag (e.g. `📦 Wood Crates`), and grid/slot specs.
 - **Settings Menu:**
   - **Audio:** Volume slider (`0%–100%`), `Test` SFX button, and Mute toggle.
-  - **Developer & Testing (Temporary):** `Developer Mode` toggle (unlocks all levels on the map, shows the in-game `#dev-bar` level switcher, and enables the **`🛠️ Edit Level`** button in the Pause menu to paint/erase beads, toggle Wooden Crates or Ice Freeze, adjust Slots/Garage/Grid Size, reset, or copy ASCII art) and `Reset Progress`.
+  - **Developer & Testing (Temporary):** `Developer Mode` toggle (unlocks all levels on the map, shows the in-game `#dev-bar` level switcher, and enables **`🛠️ Edit Level`** in Pause to paint/erase beads, toggle Wooden Crates or Ice Freeze, adjust Slots/Garage/Grid Size, regenerate magnet logic with `🔄`, edit individual queued magnets in the expandable **`🧲 Queue`** window, **`💾 Save`** custom levels to `localStorage`, reset, or copy ASCII art) and `Reset Progress`.
 - **Persistence:** Stored in `localStorage` under key `magnet_sweep_state_v1` (`completedLevels`, `volume`, `muted`, `devMode`).
 
 ---

@@ -57,6 +57,11 @@ export interface Sparkle {
 
 export type LevelDifficulty = 'easy' | 'medium' | 'hard' | 'expert';
 
+export interface CustomMagnetSpec {
+  colorId: BeadColor;
+  maxCapacity: number;
+}
+
 export interface LevelConfig {
   id: number;
   name: string;
@@ -72,6 +77,7 @@ export interface LevelConfig {
   tutorialTitle?: string;
   tutorialHint?: string;
   grid: Array<Array<CellSpec | null>>; // [col][row], row 0 = bottom
+  customQueue?: CustomMagnetSpec[];
 }
 
 export type GameStatus = 'playing' | 'paused' | 'won' | 'lost';

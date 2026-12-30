@@ -91,13 +91,41 @@ export class MagnetGame {
       }
     }
 
-    const gen = generateExactMagnetQueue(this.level);
     const gCols = this.level.garageCols;
     this.queueColumns = Array.from({ length: gCols }, () => []);
-    gen.queue.forEach((m, i) => {
-      this.queueColumns[i % gCols].push(m);
-    });
-    this.totalsByColor = gen.totalsByColor;
+
+    if (this.level.customQueue && this.level.customQueue.length > 0) {
+      const totals = createColorRecord(0);
+      for (let c = 0; c < this.level.cols; c++) {
+        for (let r = 0; r < this.level.rows; r++) {
+          const cell = this.level.grid[c][r];
+          if (cell && cell.kind === 'bead') totals[cell.colorId] += 1;
+        }
+      }
+      this.totalsByColor = totals;
+      this.level.customQueue.forEach((spec, i) => {
+        const m: MagnetData = {
+          id: i + 1,
+          colorId: spec.colorId,
+          maxCapacity: Math.max(1, spec.maxCapacity),
+          currentCount: 0,
+          state: 'queued',
+          slotIndex: null,
+          railCol: 0,
+          direction: 1,
+          recoil: 0,
+          flashMs: 0,
+          completeProgress: 0,
+        };
+        this.queueColumns[i % gCols].push(m);
+      });
+    } else {
+      const gen = generateExactMagnetQueue(this.level);
+      gen.queue.forEach((m, i) => {
+        this.queueColumns[i % gCols].push(m);
+      });
+      this.totalsByColor = gen.totalsByColor;
+    }
     this.collectedByColor = createColorRecord(0);
 
     this.activeSlots = Array<MagnetData | null>(this.level.slotCount).fill(null);
