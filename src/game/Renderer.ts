@@ -45,6 +45,7 @@ export interface RenderState {
   devMode: boolean;
   colShiftAnim: number[];
   tutorialHighlightCol: number | null;
+  highlightCrates: boolean;
 }
 
 export class Renderer {
@@ -351,6 +352,18 @@ export class Renderer {
           ctx.roundRect(pos.x - cs / 2 + 1.6, pos.y - cs / 2 + 2.4, cs, cs, 3);
           ctx.fill();
           this.drawWoodenCrate(ctx, pos.x, pos.y, cs);
+          if (state.highlightCrates) {
+            const pulse = 0.5 + 0.5 * Math.sin(state.pulseTime * 7);
+            ctx.save();
+            ctx.strokeStyle = `rgba(250, 204, 21, ${0.55 + pulse * 0.45})`;
+            ctx.lineWidth = 1.6 + pulse * 1.1;
+            ctx.shadowColor = 'rgba(250, 204, 21, 0.75)';
+            ctx.shadowBlur = 6 + pulse * 6;
+            ctx.beginPath();
+            ctx.roundRect(pos.x - cs / 2 - 1, pos.y - cs / 2 - 1, cs + 2, cs + 2, 4);
+            ctx.stroke();
+            ctx.restore();
+          }
           continue;
         }
 
@@ -770,6 +783,34 @@ export class Renderer {
 
       ctx.restore();
 
+      // 2.5D circular queue-count badge at top-right of each column
+      const bx = topR.x + topR.w - 3;
+      const by = topR.y + 3;
+      const br = 9.5;
+      ctx.save();
+      ctx.fillStyle = 'rgba(8, 15, 24, 0.55)';
+      ctx.beginPath();
+      ctx.arc(bx + 1, by + 2, br, 0, Math.PI * 2);
+      ctx.fill();
+
+      const badgeGrad = ctx.createRadialGradient(bx - 3, by - 3, 1, bx, by, br);
+      badgeGrad.addColorStop(0, '#FFFFFF');
+      badgeGrad.addColorStop(1, '#E2E8F0');
+      ctx.fillStyle = badgeGrad;
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '900 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${colQueue.length}`, bx, by + 0.5);
+      ctx.restore();
+
       if (state.tutorialHighlightCol === c && canPick && colQueue.length > 0) {
         const pulse = 0.5 + 0.5 * Math.sin(state.pulseTime * 7);
         ctx.save();
@@ -785,7 +826,7 @@ export class Renderer {
         const pillW = Math.max(48, topR.w * 0.92);
         const pillH = 18;
         const px = topR.x + topR.w / 2 - pillW / 2;
-        const py = topR.y - pillH - 4 - pulse * 3;
+        const py = topR.y - pillH - 7 - pulse * 3;
         ctx.shadowBlur = 6;
         ctx.shadowColor = 'rgba(0,0,0,0.45)';
         ctx.fillStyle = '#FACC15';

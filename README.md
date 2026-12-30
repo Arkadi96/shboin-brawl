@@ -22,6 +22,7 @@ A portrait `9:16` 2D casual puzzle game built with **TypeScript**, **HTML5 Canva
   - **Upper Row:** Selectable magnets (`queueTopRects`).
   - **Lower Row:** Inactive preview magnets (`queueBottomRects`) showing what is queued next in each column.
 - Removing a magnet from column `c` shifts that column vertically upward (`colShiftAnim[c]`), pulling the next magnet in that column into the upper row.
+- **Queue Count Badge:** Each non-empty garage column displays a 2.5D circular badge at its top-right corner showing the total number of magnets remaining in that column.
 
 ---
 
@@ -32,10 +33,10 @@ Levels use **two orthogonal difficulty dimensions**:
 1. **Global Complexity Trend (Level 1 → Level 20):** Grid dimensions (`14×14` → `30×30`), color count (`3` → `7`), Active Slot count (`1` → `3`), and garage width (`2×2` → `5×2`) trend upward across the progression. For example, a late-game `Easy` level can have more colors and a larger board than an early-game `Hard` level.
 2. **Local Relative Difficulty Badge (`difficulty`):** Each level carries a relative difficulty rating (`🟢 Easy`, `🟡 Medium`, `🔥 Hard`, `💀 Boss`) shown on the **Level Map** and **Pre-Level Preview** before starting, allowing breather levels (e.g., Lv.6 `Mushroom House`, Lv.14 `Cupcake` as `Easy`) between tougher tactical puzzles (e.g., Lv.10 `Christmas Tree` and Lv.20 `Grand Castle` as `Boss`).
 
-### Wooden Crates & Occasional Obstruction Pacing (Level 10+)
-- **Wooden Crates (`kind: 'crate'`, `'X'` in level art):** Introduced at **Level 10 (`Christmas Tree`)**. Crates block their column (they cannot be pulled directly by magnets) and shatter automatically when any orthogonally adjacent bead (`left`, `right`, `up`, `down`) is pulled (`+25` score).
-- **Occasional Pacing Rule:** Newly introduced mechanics are mandatory for the first few levels right after introduction (Levels 10–13: `Christmas Tree`, `Anchor`, `Owl`, `Lighthouse`), then mixed occasionally with clean breather levels (Levels 14–20: crates on `Knight Shield`, `Royal Crown`, `Octopus`, `Grand Castle`; clean on `Cupcake`, `Desert Cactus`, `Hot Air Balloon`).
-- **First-Move Tutorial System:** Levels with `tutorialId` display a compact 2.5D tutorial banner (`seenTutorials` persisted in `localStorage`) explaining the new item and highlighting the suggested first garage magnet (`👆 PICK`) until the player taps a magnet.
+### Wooden Crates & Easy Intro / Occasional Pacing (Level 11+)
+- **Wooden Crates (`kind: 'crate'`, `'X'` in level art):** Introduced on **Level 11 (`Anchor`, 16×16 Easy)** right after the clean Chapter 1 Boss (**Level 10 `Christmas Tree`**). Crates block their column (they cannot be pulled directly by magnets) and shatter automatically when any orthogonally adjacent bead (`left`, `right`, `up`, `down`) is pulled (`+25` score).
+- **Easy Intro & Occasional Pacing Rule:** Every new obstruction or bonus is introduced on an **Easy, simple-drawing level** with a tutorial, followed by mandatory use on the next couple of levels (Levels 11–13: `Anchor`, `Owl`, `Lighthouse`), then mixed occasionally with clean breather levels (Levels 14–20: crates on `Knight Shield`, `Royal Crown`, `Octopus`, `Grand Castle`; clean on `Cupcake`, `Desert Cactus`, `Hot Air Balloon`).
+- **First-Move Tutorial System:** Levels with `tutorialId` display a compact 2.5D tutorial banner (`seenTutorials` persisted in `localStorage`) explaining the new item, glowing the crates on the board, and highlighting the suggested first garage magnet (`👆 PICK`) until the player taps a magnet.
 
 ### Why `slotCount < colorCount` Matters
 Every level has strictly fewer Active Slots than colors (`slotCount < colorCount`). Picking buried colors or oversized capacities too early fills the limited slots with parked magnets and causes **Slot Deadlock**.

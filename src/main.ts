@@ -349,7 +349,7 @@ function render(): void {
               🏆 CHAPTER 2 BOSS • CHECKPOINT CHEST
             </div>
             <div class="milestone-banner" style="top:${ch1BannerY}px;">
-              📦 CHAPTER 1 BOSS • WOODEN CRATES
+              🏆 CHAPTER 1 BOSS • CHECKPOINT CHEST
             </div>
             ${nodesHtml}
             <div class="milestone-banner start-banner" style="top:${startBannerY}px;">
@@ -522,6 +522,7 @@ function render(): void {
       persisted.starsByLevel = {};
       persisted.seenTutorials = [];
       dismissedTutorialKey = '';
+      game.setSeenTutorials([]);
       saveState(persisted);
       showToast('Progress reset');
     });
@@ -596,6 +597,7 @@ function render(): void {
           persisted.seenTutorials.push(id);
         }
         dismissedTutorialKey = id;
+        game.setSeenTutorials(persisted.seenTutorials);
         saveState(persisted);
       }
       render();
@@ -755,4 +757,5 @@ game = new MagnetGame(canvas, (snap) => {
 game.setVolume(persisted.volume);
 game.setMuted(persisted.muted);
 game.setDevMode(persisted.devMode);
+game.setSeenTutorials(persisted.seenTutorials);
 game.setPaused(true);

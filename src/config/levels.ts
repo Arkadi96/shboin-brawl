@@ -232,7 +232,7 @@ const HOLIDAY_BELL_ART = [
   '......................',
 ];
 
-// Level 10: 28x28 Christmas Tree (7 colors + Wooden Crates | 3 slots)
+// Level 10: 28x28 Christmas Tree (7 colors, clean Chapter 1 Boss | 3 slots)
 const CHRISTMAS_TREE_ART = [
   '............................',
   '.............YY.............',
@@ -255,37 +255,33 @@ const CHRISTMAS_TREE_ART = [
   '.......GGPGGGGGGGGYGG.......',
   '......GGGGGGGGBGGGGGGG......',
   '.....GGKGGGGGGGGGGGRGGG.....',
-  '....GGGXGGGGGGGGGGGGXGGG....',
+  '....GGGGGGGGGGGGGGGGGGGG....',
   '...GGGGGYGGGGGGGGGGPGGGGG...',
   '..GGGGGGGGGRGGGGKGGGGGGGGG..',
-  '..GGGXGGGGGGGGGGGGGGGGXGGG..',
-  '..........XOOOOOOX..........',
-  '..........XOOOOOOX..........',
+  '..GGGGGGGGGGGGGGGGGGGGGGGG..',
+  '...........OOOOOO...........',
+  '...........OOOOOO...........',
   '...........OOOOOO...........',
 ];
 
-// Level 11: 20x20 Anchor (4 colors + Wooden Crates | 2 slots)
+// Level 11: 16x16 Anchor (Easy Wooden Crate Intro: 4 colors + 4 Crates | 2 slots)
 const ANCHOR_ART = [
-  '....................',
-  '........YYYY........',
-  '.......YY..YY.......',
-  '.......YY..YY.......',
-  '........YYYY........',
-  '.........BB.........',
-  '.....BBBBBBBBBB.....',
-  '.....BBTTTTTTBB.....',
-  '.........BB.........',
-  '.........BB.........',
-  '....OO...BB...OO....',
-  '...OOOB..BB..BOOO...',
-  '...OO.BB.BB.BB.OO...',
-  '.....XBBBBBBBBX.....',
-  '......BBBBBBBB......',
-  '.......BBTTBB.......',
-  '.......XBBBBX.......',
-  '.........BB.........',
-  '....................',
-  '....................',
+  '................',
+  '......YYYY......',
+  '.....YY..YY.....',
+  '......YYYY......',
+  '.......BB.......',
+  '...BBBBBBBBBB...',
+  '...BBTTTTTTBB...',
+  '.......BB.......',
+  '..OO...BB...OO..',
+  '..OOB..BB..BOO..',
+  '...OBBBBBBBBO...',
+  '....XBBBBBBX....',
+  '.....BBBBBB.....',
+  '.....XBBBBX.....',
+  '.......BB.......',
+  '................',
 ];
 
 // Level 12: 22x22 Owl (5 colors + Wooden Crates | 2 slots)
@@ -572,20 +568,20 @@ const BLUEPRINTS: LevelBlueprint[] = [
   { name: 'Butterfly', cols: 20, rows: 20, slotCount: 2, garageCols: 4, difficulty: 'hard', art: BUTTERFLY_ART },
   { name: 'Sailboat', cols: 20, rows: 20, slotCount: 2, garageCols: 4, difficulty: 'medium', art: SAILBOAT_ART },
   { name: 'Holiday Bell', cols: 22, rows: 22, slotCount: 2, garageCols: 5, difficulty: 'hard', art: HOLIDAY_BELL_ART },
+  { name: 'Christmas Tree', cols: 28, rows: 28, slotCount: 3, garageCols: 5, difficulty: 'expert', art: CHRISTMAS_TREE_ART },
   {
-    name: 'Christmas Tree',
-    cols: 28,
-    rows: 28,
-    slotCount: 3,
-    garageCols: 5,
-    difficulty: 'expert',
+    name: 'Anchor',
+    cols: 16,
+    rows: 16,
+    slotCount: 2,
+    garageCols: 3,
+    difficulty: 'easy',
     featureTag: '📦 Wood Crates',
     tutorialId: 'crate',
     tutorialTitle: 'WOODEN CRATES',
     tutorialHint: 'Wooden Crates block their column! Pull an adjacent bead to shatter them. Tap the highlighted magnet first!',
-    art: CHRISTMAS_TREE_ART,
+    art: ANCHOR_ART,
   },
-  { name: 'Anchor', cols: 20, rows: 20, slotCount: 2, garageCols: 4, difficulty: 'easy', featureTag: '📦 Wood Crates', art: ANCHOR_ART },
   { name: 'Owl', cols: 22, rows: 22, slotCount: 2, garageCols: 4, difficulty: 'medium', featureTag: '📦 Wood Crates', art: OWL_ART },
   { name: 'Lighthouse', cols: 22, rows: 22, slotCount: 2, garageCols: 4, difficulty: 'hard', featureTag: '📦 Wood Crates', art: LIGHTHOUSE_ART },
   { name: 'Cupcake', cols: 22, rows: 22, slotCount: 2, garageCols: 4, difficulty: 'easy', art: CUPCAKE_ART },
@@ -617,6 +613,7 @@ export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
     Math.min(28, Math.round(totalBeads / (Math.max(1, seenColors.size) * 2.1)))
   );
 
+  const hasCrateFallback = bp.featureTag === '📦 Wood Crates' && !bp.tutorialId;
   return {
     id,
     name: bp.name,
@@ -628,9 +625,13 @@ export const LEVELS: LevelConfig[] = BLUEPRINTS.map((bp, idx) => {
     colorCount: seenColors.size,
     difficulty: bp.difficulty,
     featureTag: bp.featureTag,
-    tutorialId: bp.tutorialId,
-    tutorialTitle: bp.tutorialTitle,
-    tutorialHint: bp.tutorialHint,
+    tutorialId: bp.tutorialId ?? (hasCrateFallback ? 'crate' : undefined),
+    tutorialTitle: bp.tutorialTitle ?? (hasCrateFallback ? 'WOODEN CRATES' : undefined),
+    tutorialHint:
+      bp.tutorialHint ??
+      (hasCrateFallback
+        ? 'Wooden Crates block their column! Pull an adjacent bead to shatter them. Tap the highlighted magnet first!'
+        : undefined),
     grid,
   };
 });

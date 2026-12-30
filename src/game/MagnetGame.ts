@@ -43,6 +43,7 @@ export class MagnetGame {
   private pulseTime = 0;
   private colShiftAnim: number[] = [];
   private tutorialHighlightCol: number | null = null;
+  private seenTutorialIds = new Set<string>();
 
   private rafId = 0;
   private lastTime = performance.now();
@@ -112,14 +113,26 @@ export class MagnetGame {
     this.status = 'playing';
     if (index === 0) this.score = 0;
 
-    if (this.level.tutorialId) {
+    if (this.level.tutorialId && !this.seenTutorialIds.has(this.level.tutorialId)) {
       const exposed = this.getExposedBottomColors();
+      const crateAdjColors = this.getExposedCrateAdjacentColors();
       let suggested = 0;
+      let foundCrateAdj = false;
       for (let c = 0; c < gCols; c++) {
         const topMag = this.queueColumns[c]?.[0];
-        if (topMag && exposed.has(topMag.colorId)) {
+        if (topMag && crateAdjColors.has(topMag.colorId)) {
           suggested = c;
+          foundCrateAdj = true;
           break;
+        }
+      }
+      if (!foundCrateAdj) {
+        for (let c = 0; c < gCols; c++) {
+          const topMag = this.queueColumns[c]?.[0];
+          if (topMag && exposed.has(topMag.colorId)) {
+            suggested = c;
+            break;
+          }
         }
       }
       this.tutorialHighlightCol = suggested;
@@ -168,6 +181,35 @@ export class MagnetGame {
   public setDevMode(enabled: boolean): void {
     this.devMode = enabled;
     this.emitSnapshot();
+  }
+
+  public setSeenTutorials(ids: string[]): void {
+    this.seenTutorialIds = new Set(ids);
+  }
+
+  private getExposedCrateAdjacentColors(): Set<BeadColor> {
+    const set = new Set<BeadColor>();
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (let c = 0; c < this.level.cols; c++) {
+      const b = this.getLowestBeadInColumn(c);
+      if (!b || b.kind !== 'bead' || b.colorId === null) continue;
+      for (const [dc, dr] of dirs) {
+        const nc = c + dc;
+        const nr = b.row + dr;
+        if (nc >= 0 && nc < this.level.cols && nr >= 0 && nr < this.level.rows) {
+          if (this.grid[nc][nr]?.kind === 'crate') {
+            set.add(b.colorId);
+            break;
+          }
+        }
+      }
+    }
+    return set;
   }
 
   private getRemainingBeadCount(): number {
@@ -439,6 +481,7 @@ export class MagnetGame {
       devMode: this.devMode,
       colShiftAnim: this.colShiftAnim,
       tutorialHighlightCol: this.tutorialHighlightCol,
+      highlightCrates: this.tutorialHighlightCol !== null && this.level.tutorialId === 'crate',
     });
 
     this.rafId = requestAnimationFrame(this.loop);
